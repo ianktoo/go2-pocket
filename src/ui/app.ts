@@ -118,12 +118,21 @@ export class App {
     st.textContent = `
 .drive-sim-stage{position:absolute;inset:0;z-index:0}
 .control-screen.sim-on .video-bg-fullscreen,.control-screen.sim-on .noise-bg-fullscreen,.control-screen.sim-on #three-canvas,.control-screen.sim-on .pip-camera{display:none!important}
-.pocket-sim-bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(100px,calc(env(safe-area-inset-bottom,0px) + 100px));z-index:6;display:flex;flex-wrap:nowrap;gap:4px;align-items:center;padding:4px;border-radius:18px;width:max-content;max-width:calc(100% - 370px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;touch-action:pan-x;background:color-mix(in srgb,var(--pocket-surface) 80%,transparent);border:1px solid var(--pocket-line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);pointer-events:auto;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%)}
+.pocket-sim-bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(96px,calc(env(safe-area-inset-bottom,0px) + 96px));z-index:6;display:flex;flex-wrap:nowrap;gap:2px;align-items:center;padding:5px 6px;border-radius:24px;width:max-content;max-width:calc(100% - 340px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;touch-action:pan-x;background:color-mix(in srgb,var(--pocket-surface) 72%,transparent);border:1px solid color-mix(in srgb,var(--pocket-line) 80%,transparent);box-shadow:0 8px 24px -10px rgba(0,0,0,.45),inset 0 1px 0 color-mix(in srgb,#fff 35%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);pointer-events:auto;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12px,#000 calc(100% - 12px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 12px,#000 calc(100% - 12px),transparent 100%)}
 .pocket-sim-bar::-webkit-scrollbar{display:none}
-.pocket-sim-bar button{flex:0 0 auto;scroll-snap-align:center;min-height:40px;min-width:0;padding:6px 14px;border-radius:13px;border:1px solid transparent;background:transparent;color:var(--pocket-ink);font:650 14px inherit;font-family:inherit;box-shadow:none;cursor:pointer;white-space:nowrap}
-.pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent)}
-.pocket-sim-bar .sim-only{display:none}
-.control-screen.sim-on .pocket-sim-bar .sim-only{display:inline-flex;align-items:center}
+.pocket-sim-bar button{flex:0 0 auto;scroll-snap-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:58px;height:52px;padding:0;border-radius:16px;border:0;background:transparent;color:var(--pocket-ink);font-family:inherit;box-shadow:none;cursor:pointer;transition:background .15s,transform .1s}
+.pocket-sim-bar button:active{transform:scale(.94)}
+.pocket-sim-bar button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pocket-sim-bar button .dl{font:650 10.5px/1 inherit;font-family:inherit;letter-spacing:.01em;white-space:nowrap;opacity:.85}
+.pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent);box-shadow:0 4px 14px -4px color-mix(in srgb,var(--pocket-accent) 70%,transparent)}
+.pocket-sim-bar button.voice-talk{width:64px;height:58px;border-radius:20px;background:color-mix(in srgb,var(--pocket-accent) 16%,transparent);color:var(--pocket-accent)}
+.pocket-sim-bar button.voice-talk.on{background:var(--pocket-accent);color:var(--pocket-on-accent);animation:dockpulse 1.4s ease-out infinite}
+@keyframes dockpulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pocket-accent) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+.pocket-sim-bar button.voice-speak:not(.on){opacity:.6}
+.pocket-sim-bar .sim-only{display:none!important}
+.control-screen.sim-on .pocket-sim-bar .sim-only{display:flex!important}
+.control-screen.sim-on .battery-icon,.control-screen.sim-on .motor-temp-label,.control-screen.sim-on .net-type-label,.control-screen.sim-on .nav-bar-right .nav-divider{display:none!important}
+@media (max-width:700px){.pocket-sim-bar{max-width:calc(100% - 20px);bottom:max(190px,calc(env(safe-area-inset-bottom,0px) + 190px))}}
 .pocket-sim-bar .sep{flex:0 0 1px;align-self:stretch;margin:6px 2px;background:var(--pocket-line)}
 .pocket-voice-hud{position:absolute;left:50%;transform:translateX(-50%);bottom:max(152px,calc(env(safe-area-inset-bottom,0px) + 152px));z-index:7;width:min(560px,calc(100% - 370px));border-radius:18px;padding:10px 14px;background:color-mix(in srgb,var(--pocket-surface) 90%,transparent);border:1px solid var(--pocket-line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:var(--pocket-ink);font-size:14px;line-height:1.35;pointer-events:auto;box-shadow:var(--pocket-shadow)}
 .pocket-voice-hud .vh-you{color:var(--pocket-muted);font-size:13px}
@@ -133,22 +142,40 @@ export class App {
 .pocket-voice-hud button{min-height:38px;padding:6px 14px;border-radius:12px;border:1px solid var(--pocket-line);background:var(--pocket-soft);color:var(--pocket-ink);font:650 14px inherit;font-family:inherit;cursor:pointer}
 .pocket-voice-hud button.go{background:var(--pocket-accent);color:var(--pocket-on-accent);border-color:var(--pocket-accent)}
 .pocket-voice-hud .vh-x{position:absolute;right:6px;top:4px;min-height:30px;padding:2px 9px;border:0;background:transparent;color:var(--pocket-muted)}
-.pocket-sim-info{position:absolute;right:max(14px,env(safe-area-inset-right));top:76px;z-index:6;font-size:11px;color:var(--pocket-muted);background:color-mix(in srgb,var(--pocket-surface) 70%,transparent);border-radius:9px;padding:2px 8px;pointer-events:none;display:none}
+.pocket-sim-info{position:absolute;left:50%;transform:translateX(-50%);top:104px;z-index:6;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;color:var(--pocket-ink);background:color-mix(in srgb,var(--pocket-surface) 55%,transparent);border:1px solid color-mix(in srgb,var(--pocket-line) 70%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:999px;padding:5px 11px;pointer-events:none;display:none;white-space:nowrap}
 .control-screen.sim-on .pocket-sim-info{display:block}
 `;
     document.head.appendChild(st);
   }
 
   /** The Drive screen's strip: Sim, Talk, Speak, and (with Sim on) Lidar / camera / map / scene / reset. Scrolls sideways. */
+  private setDockLabel: ((b: HTMLElement, text: string) => void) | null = null;
+
   private buildSimBar(): void {
     if (!this.controlUi) return;
     this.ensureSimStyle();
     const bar = document.createElement('div'); bar.className = 'pocket-sim-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Simulator and voice controls');
     bar.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    const ICON: Record<string, string> = {
+      'sim-toggle': '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
+      'voice-talk': '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+      'voice-speak': '<path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M18 6.6a8 8 0 0 1 0 10.8"/>',
+      'sim-lidar': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 18.4 5.6"/>',
+      'sim-eyes': '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      'sim-view': '<rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="m15.5 10.5 6-3v9l-6-3z"/>',
+      'sim-map-btn': '<path d="m9 4-6 2v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+      'sim-scene-btn': '<path d="m3 18 5.5-8 4 5 3-3.5L21 18z"/><circle cx="17" cy="7" r="2"/>',
+      'sim-reset': '<path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5"/>',
+    };
     const mk = (label: string, cls: string, onClick: () => void, aria?: string): HTMLButtonElement => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = label; if (aria) b.setAttribute('aria-label', aria);
+      const b = document.createElement('button'); b.type = 'button'; b.className = cls; if (aria) b.setAttribute('aria-label', aria);
+      const key = cls.split(' ')[0];
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[key] ?? ''}</svg><span class="dl"></span>`;
+      (b.querySelector('.dl') as HTMLElement).textContent = label;
       b.addEventListener('click', onClick); return b;
     };
+    const setLabel = (b: HTMLElement, text: string): void => { const l = b.querySelector('.dl'); if (l) l.textContent = text; };
+    this.setDockLabel = setLabel;
     const sim = (cls: string, label: string, fn: () => void, aria?: string): HTMLButtonElement => { const b = mk(label, `${cls} sim-only`, fn, aria); return b; };
 
     const toggle = mk('Sim', 'sim-toggle', () => { if (simSession.active) simSession.set('real'); else void startSim(); }, 'Drive the simulator instead of the robot');
@@ -158,12 +185,12 @@ export class App {
       localStorage.setItem('go2_ai_speak_v1', speakOn() ? '0' : '1'); paintSpeak();
       if (!speakOn()) { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } }
     }, 'Go speaks its replies out loud on this phone');
-    const paintSpeak = (): void => { speak.textContent = speakOn() ? 'Speak: on' : 'Speak: off'; speak.classList.toggle('on', speakOn()); };
+    const paintSpeak = (): void => { setLabel(speak, speakOn() ? 'Speak' : 'Muted'); speak.classList.toggle('on', speakOn()); };
     paintSpeak();
     const sep = document.createElement('span'); sep.className = 'sep sim-only';
     const lidar = sim('sim-lidar', 'Lidar', () => { lidar.classList.toggle('on', !!this.simStage?.setLidar(!this.simStage.lidarOn)); });
     const eyes = sim('sim-eyes', 'Eyes', () => { eyes.classList.toggle('on', !!this.simStage?.setEyes(!this.simStage.eyesOn)); }, "See through the dog's own camera");
-    const view = sim('sim-view', 'Chase', () => { const m = this.simStage?.cycleCam(); if (m) view.textContent = `${m[0].toUpperCase()}${m.slice(1)}`; }, 'Camera view');
+    const view = sim('sim-view', 'Chase', () => { const m = this.simStage?.cycleCam(); if (m) setLabel(view, `${m[0].toUpperCase()}${m.slice(1)}`); }, 'Camera view');
     const mapBtn = sim('sim-map-btn', 'Map', () => {
       if (this.simMapper) { this.simMapper.destroy(); this.simMapper = null; mapBtn.classList.remove('on'); return; }
       const m = new SimMapper(simSession.port(), () => mapBtn.classList.remove('on'));
@@ -254,7 +281,7 @@ export class App {
     const talk = this.simBar?.querySelector<HTMLElement>('.voice-talk');
     this.voiceUnsub = ctl.subscribe(e => {
       switch (e.t) {
-        case 'voice': if (talk) { talk.textContent = e.state === 'once' ? 'Listening…' : e.state === 'armed' ? 'Go ahead…' : 'Talk'; talk.classList.toggle('on', e.state === 'once' || e.state === 'armed'); } break;
+        case 'voice': if (talk) { this.setDockLabel?.(talk, e.state === 'once' ? 'Listening' : e.state === 'armed' ? 'Go ahead' : 'Talk'); talk.classList.toggle('on', e.state === 'once' || e.state === 'armed'); } break;
         case 'log':
           if (e.kind === 'you') { q('.vh-you').textContent = `You: ${e.text}`; q('.vh-go').textContent = ''; q('.vh-steps').textContent = 'Thinking…'; show(); }
           else if (e.kind === 'go') { q('.vh-go').textContent = e.text; show(); }
