@@ -106,9 +106,7 @@ approximated as sit. Speeds: forward up to 1.0 m/s, turn up to 1.5 rad/s; the AI
 - In **desk mode**, plans that came from voice run immediately (nothing walks). With desk mode off, voice plans are
   previewed and need a tap on Run.
 - The phone speaks the dog's reply out loud (can be turned off in Settings); the microphone ignores it while it speaks.
-- **Android app limitation:** the Android WebView has no speech recognition, so Talk and the wake word say
-  "not available" there. Typed requests and routines work. Voice on the phone app needs a native speech plugin and
-  an app rebuild (not done). Speaking through the dog's own speaker is also not built yet.
+- **Installed Android app:** Talk works through the phone's own speech recogniser (the app asks for the microphone the first time). The wake word is not offered there: the phone's recogniser ends after every phrase and would beep between them. Speaking through the dog's own speaker is not built yet.
 
 ## With the real dog (do this in an open space, nobody near, first)
 1. Connect to the dog as usual in the app, then AI -> **Real dog**. Chip shows "Dog connected - NN%".
@@ -204,3 +202,16 @@ AI companion > **Safety checklist** (also a status line at the top of the Ask sc
 - Ticks last 12 hours, then start over. **Reset checklist** clears them.
 - If you press Run on the **real dog** with the checklist unfinished, the app lists what is open and asks: Open the
   checklist, Run anyway, or Cancel. The simulator never asks.
+
+## How to send a voice command
+**To the simulator (phone app or Chrome, laptop running the simulator):**
+1. Start the simulator and link the phone (the app's start guide shows the commands; `npm run phone`).
+2. Open AI companion > **Ask Go something**. Tap **Simulator** (or use the Sim switch on Drive).
+3. Tap **Talk** and say a request: "walk forward then sit", "make a heart", "turn left 90 degrees". Plans from voice
+   run straight away in Desk mode (nothing walks); otherwise you get the plan to check and tap Run.
+4. Say **"stop"** at any time, or press STOP.
+**To the real dog:** the same, with **Real dog** selected and the dog connected. Finish the safety checklist first
+(the app asks if you have not). Keep Desk mode on at the desk: it refuses walking, turning and dancing, so voice can
+only trigger greetings. In Chrome on a laptop the wake word ("Hey Go" / "Hi five") also works, in quiet rooms only.
+Typing and the show routines work with no internet; spoken requests and typed requests that go to the AI need internet
+and your API key (AI settings > Brain).

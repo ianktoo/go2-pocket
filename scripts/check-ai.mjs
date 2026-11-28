@@ -38,6 +38,7 @@ const {outputFiles} = await build({
       export * from './src/mobile/routes.ts';
       export * from './src/ai/sim-transport.ts';
       export * from './src/ai/safety-check.ts';
+      export * from './src/ai/native-speech.ts';
       export * from './src/ai/llm/index.ts';
       export {redact} from './src/ui/redact.ts';
       export {SPORT_CMD} from './src/protocol/topics.ts';
@@ -65,6 +66,7 @@ const {
   footForward, footInverse, footTarget, legJoints, FOOT_X0, FOOT_Z0, DUTY, LEG_Y,
   nativeRoute, isSimHost, resolveSim, worldBounds,
   ITEMS, autoStatus, loadTicks, setTick, resetTicks, summarize, TICK_LIFETIME_MS, MIN_BATTERY,
+  createNativeRecognizer,
 } = m;
 
 let passed = 0;
@@ -881,6 +883,50 @@ await t('checklist: ready only when every automatic check passes and every manua
   const deskOff = summarize({...good, desk: false}, {at: 0, done: allManual}); assert.equal(deskOff.ready, false); assert.deepEqual(deskOff.pending, ['Desk mode is on']);
   const none = summarize({usingSim: false, connected: false, dogBattery: 0, phoneBattery: null, estopped: false, desk: false, askFirst: false, wake: true}, {at: 0, done: {}});
   assert.equal(none.ready, false); assert.ok(none.pending.length >= 8);
+});
+
+// ───────────────────────── native speech (installed phone app) ─────────────────────────
+function fakeSpeechPlugin(o = {}) {
+  const calls = []; const handlers = {};
+  const plugin = {
+    calls, handlers,
+    available: async () => ({available: o.available ?? true}),
+    checkPermissions: async () => ({speechRecognition: o.permission ?? 'granted'}),
+    requestPermissions: async () => { calls.push('requestPermissions'); return {speechRecognition: o.afterRequest ?? 'granted'}; },
+    start: async opts => { calls.push(['start', opts]); },
+    stop: async () => { calls.push('stop'); },
+    addListener: async (ev, f) => { handlers[ev] = f; return {remove: async () => { calls.push('remove ' + ev); delete handlers[ev]; }}; },
+  };
+  return plugin;
+}
+const tick = (ms = 15) => new Promise(r => setTimeout(r, ms));
+await t('native speech: partial phrases stream, the last one becomes final when the phone stops listening', async () => {
+  const pl = fakeSpeechPlugin(); const Rec = createNativeRecognizer(pl); const r = new Rec(); const got = []; let ended = 0;
+  r.onresult = e => got.push([e.results[0][0].transcript, e.results[0].isFinal]); r.onend = () => { ended++; };
+  r.start(); await tick();
+  assert.deepEqual(pl.calls.find(c => c[0] === 'start')[1], {language: 'en-US', maxResults: 1, partialResults: true, popup: false});
+  pl.handlers.partialResults({matches: ['make']}); pl.handlers.partialResults({matches: ['make a heart']}); pl.handlers.partialResults({matches: []});
+  pl.handlers.listeningState({status: 'stopped'}); await tick();
+  assert.deepEqual(got, [['make', false], ['make a heart', false], ['make a heart', true]]); assert.equal(ended, 1);
+  assert.ok(pl.calls.includes('remove partialResults') && pl.calls.includes('remove listeningState') && pl.calls.includes('stop'), 'cleans up');
+});
+await t('native speech: asks for the microphone, and reports a refusal or a missing service', async () => {
+  const asked = fakeSpeechPlugin({permission: 'prompt'}); const R1 = createNativeRecognizer(asked); const a = new R1(); let err1;
+  a.onerror = e => { err1 = e.error; }; a.start(); await tick(); assert.ok(asked.calls.includes('requestPermissions')); assert.equal(err1, undefined, 'granted after asking');
+  const denied = fakeSpeechPlugin({permission: 'denied', afterRequest: 'denied'}); const d = new (createNativeRecognizer(denied))(); let err2; d.onerror = e => { err2 = e.error; }; d.start(); await tick();
+  assert.equal(err2, 'not-allowed'); assert.ok(!denied.calls.some(c => c[0] === 'start'), 'never starts without permission');
+  const none = fakeSpeechPlugin({available: false}); const n = new (createNativeRecognizer(none))(); let err3; n.onerror = e => { err3 = e.error; }; n.start(); await tick(); assert.equal(err3, 'service-not-allowed');
+  const broken = fakeSpeechPlugin(); broken.start = async () => { throw new Error('boom'); }; const b = new (createNativeRecognizer(broken))(); let err4; b.onerror = e => { err4 = e.error; }; b.start(); await tick(); assert.equal(err4, 'audio-capture');
+});
+await t('native speech through VoiceController: Talk delivers the phrase; a spoken "stop" is caught while still listening', async () => {
+  const pl = fakeSpeechPlugin(); const Rec = createNativeRecognizer(pl); const ev = [];
+  const v = new VoiceController({onCommand: c => ev.push(['cmd', c]), onStop: () => ev.push(['stop']), onState: s => ev.push(['state', s]), onError: e => ev.push(['err', e]), isSpeaking: () => false}, Rec);
+  assert.equal(v.supported, true); v.listenOnce(); await tick();
+  pl.handlers.partialResults({matches: ['hey go sit down']}); pl.handlers.listeningState({status: 'stopped'}); await tick();
+  assert.deepEqual(ev.filter(e => e[0] === 'cmd'), [['cmd', 'hey go sit down']]); assert.equal(v.state, 'off');
+  const pl2 = fakeSpeechPlugin(); const v2 = new VoiceController({onCommand: c => ev.push(['cmd2', c]), onStop: () => ev.push(['stop2']), onState: () => {}, onError: () => {}, isSpeaking: () => false}, createNativeRecognizer(pl2));
+  v2.listenOnce(); await tick(); pl2.handlers.partialResults({matches: ['stop']}); await tick();
+  assert.deepEqual(ev.filter(e => e[0] === 'stop2'), [['stop2']], 'stop fires on the partial, before listening ends'); assert.ok(!ev.some(e => e[0] === 'cmd2'));
 });
 
 // ───────────────────────── report ─────────────────────────

@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override public void onCreate(Bundle state) {
         registerPlugin(RobotDiscoveryPlugin.class);
+        registerPlugin(NativeSpeechPlugin.class);
         super.onCreate(state);
         View decor = getWindow().getDecorView();
         presentation = new DrivePresentation(new DrivePresentation.Window() {

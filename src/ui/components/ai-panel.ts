@@ -22,7 +22,8 @@ import type { SimPort } from '../../ai/sim-adapter';
 import { native } from '../../mobile/platform';
 import { checklistState, confirmWithoutChecklist } from './ai-safety-page';
 import { simSession, DEFAULT_SIM_URL, type ControlTarget } from '../../ai/sim-session';
-import { VoiceController, type VoiceState } from '../../ai/voice';
+import { VoiceController, recognitionCtor, type VoiceState } from '../../ai/voice';
+import { createNativeRecognizer, nativeSpeech } from '../../ai/native-speech';
 import { SimView, type SimHost, type HostEvent } from './sim-view';
 import { describeStep, validatePlan, type PlanStep, type ValidPlan } from '../../ai/skills';
 import { SPORT_CMD } from '../../protocol/topics';
@@ -116,7 +117,7 @@ export class AiPanel {
       onState: st => this.onVoiceState(st),
       onError: m => this.log('sys', m),
       isSpeaking: () => this.speaking,
-    });
+    }, recognitionCtor() ?? (native ? createNativeRecognizer(nativeSpeech) as never : null));
 
     document.addEventListener('keydown', e => { if (e.key === 'Escape') this.stop('Stopped by user'); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.stop('The app went to the background'); });
@@ -187,6 +188,9 @@ export class AiPanel {
     this.setWake(false); this.voice.listenOnce();
   }
   private setWake(on: boolean): void {
+    if (on && native) {      // the phone's own recognizer ends after every phrase (and beeps): no wake word in the installed app
+      this.wakeBox.checked = false; this.log('sys', 'The wake word is not available in the installed app. Tap Talk instead.'); return;
+    }
     this.wakeBox.checked = on;
     if (on) {
       this.voice.startWake();
