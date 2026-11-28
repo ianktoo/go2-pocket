@@ -1,0 +1,141 @@
+/**
+ * RobotPort for the MuJoCo-Go2 simulator service (python -m go2.service).
+ * Lets plans be proven on the laptop before they touch the real dog.
+ *
+ * The simulator has stand / sit / move / stop and a pose, but no tricks, so
+ * tricks are logged and approximated by waiting. Posture and odometry feedback
+ * come from /pose and from the commands we send.
+ *
+ * Browsers need CORS to call the service from a page; Node (the test harness)
+ * does not. If you want to drive the sim from the phone, add an
+ * Access-Control-Allow-Origin header in MuJoCo-Go2's web.py _send().
+ */
+
+import { SPORT_CMD } from '../protocol/topics';
+import type { FetchLike } from './llm/types';
+import type { Posture, RobotPort, RobotSnapshot } from './robot-port';
+
+/** One piece of scenery as described by the simulator's /world endpoint (sim frame: x forward, y left, z up). */
+export interface WorldItem {
+  name: string; shape: 'box' | 'cylinder' | 'sphere' | 'capsule'; solid: boolean;
+  pos: number[]; size: number[]; euler: number[]; rgba: number[];
+}
+export interface WorldData {
+  name: string; floor: { rgb1: number[]; rgb2: number[] }; sky: { rgb1: number[]; rgb2: number[] };
+  items: WorldItem[]; worlds: string[];
+}
+/** One LiDAR sweep (/lidar): ranges are metres in the dog's frame, null where nothing was hit. */
+export interface LidarScan {
+  pose: [number, number, number]; rays: number; angle_min_deg: number; angle_inc_deg: number;
+  max_range: number; ranges: Array<number | null>;
+}
+
+/** The auto-map grid (/map): cells is base64, one byte each (0 unknown, 1 free, 2 solid), row 0 = smallest y. */
+export interface MapData {
+  resolution: number; origin: [number, number]; shape: [number, number]; cells: string;
+  pose: [number, number, number]; goal: [number, number] | null; trail: Array<[number, number]>;
+  state: string; message: string; elapsed: number; explored: number;
+}
+
+export interface SimPort extends RobotPort {
+  /** Ask the simulator's planner to explore `area` (x0,y0,x1,y1 metres) by itself; true if it started. */
+  automapStart(area?: number[], seconds?: number): Promise<boolean>;
+  automapStop(): void;
+  automapMap(): Promise<MapData | null>;
+  /** The scenery the simulator is using, or null if it cannot say. */
+  world(): Promise<WorldData | null>;
+  /** One LiDAR sweep, or null if unavailable. */
+  lidar(rays?: number, range?: number): Promise<LidarScan | null>;
+  /** Begin polling /pose. */
+  start(): void;
+  dispose(): void;
+  /** Put the simulated dog back at the origin, standing. */
+  reset(): void;
+}
+
+export interface SimOptions {
+  baseUrl: string;
+  fetchImpl?: FetchLike;
+  pollMs?: number;
+  /** Called for commands the simulator cannot perform (tricks). */
+  onUnsupported?: (what: string) => void;
+  /** Simulator speed per unit of stick deflection. */
+  maxForward?: number; // m/s at stick 1
+  maxTurn?: number;    // rad/s at stick 1
+}
+
+export function createSimPort(opts: SimOptions): SimPort {
+  const base = opts.baseUrl.replace(/\/+$/, '');
+  const doFetch: FetchLike = opts.fetchImpl ?? ((i, init) => fetch(i, init));
+  const maxForward = opts.maxForward ?? 1.0;
+  const maxTurn = opts.maxTurn ?? 1.5;
+  let x: number | undefined;
+  let y: number | undefined;
+  let yaw: number | undefined;
+  let lastOk = 0;
+  let posture: Posture = 'standing';
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let polling = false;
+
+  const cmd = (query: string): void => {
+    void doFetch(`${base}/cmd?${query}`).catch(() => { /* surfaced as connected=false by the poll */ });
+  };
+
+  const poll = async (): Promise<void> => {
+    if (polling) return;
+    polling = true;
+    try {
+      const r = await doFetch(`${base}/pose`);
+      if (r.ok) {
+        const p = (await r.json()) as { x?: number; y?: number; yaw?: number };
+        if (typeof p.x === 'number' && typeof p.y === 'number') { x = p.x; y = p.y; }
+        if (typeof p.yaw === 'number') yaw = p.yaw;
+        lastOk = Date.now();
+      }
+    } catch { /* leave lastOk stale */ } finally { polling = false; }
+  };
+
+  return {
+    name: 'MuJoCo simulator',
+    start() { if (!timer) { void poll(); timer = setInterval(() => void poll(), opts.pollMs ?? 40); } },
+    dispose() { if (timer) clearInterval(timer); timer = null; },
+    reset() { posture = 'standing'; cmd('reset=1'); },
+    async automapStart(area, seconds = 150) {
+      const a = area && area.length === 4 ? `&area=${area.map(v => v.toFixed(2)).join(',')}` : '';
+      try { const r = await doFetch(`${base}/automap/start?seconds=${seconds}&speed=0.3&range=4${a}`); return r.ok; } catch { return false; }
+    },
+    automapStop() { void doFetch(`${base}/automap/stop`).catch(() => { /* the poll shows the result */ }); },
+    async automapMap() {
+      try { const r = await doFetch(`${base}/map`); return r.ok ? ((await r.json()) as MapData) : null; } catch { return null; }
+    },
+    async world() {
+      try { const r = await doFetch(`${base}/world`); return r.ok ? ((await r.json()) as WorldData) : null; } catch { return null; }
+    },
+    async lidar(rays = 180, range = 6) {
+      try { const r = await doFetch(`${base}/lidar?rays=${rays}&range=${range}`); return r.ok ? ((await r.json()) as LidarScan) : null; } catch { return null; }
+    },
+    snapshot(): RobotSnapshot {
+      return {
+        connected: Date.now() - lastOk < 2000,
+        estopped: false,
+        batteryPercent: 100,
+        posture,
+        x, y, yaw,
+        tilt: 0,
+      };
+    },
+    sport(apiId) {
+      switch (apiId) {
+        case SPORT_CMD.RecoveryStand: case SPORT_CMD.StandUp: posture = 'standing'; cmd('stand=1'); break;
+        case SPORT_CMD.Sit: posture = 'sitting'; cmd('sit=1'); break;
+        case SPORT_CMD.StandDown: posture = 'lying'; cmd('sit=1'); opts.onUnsupported?.('lie_down (approximated as sit)'); break;
+        default: opts.onUnsupported?.(`sport command ${apiId}`);
+      }
+    },
+    drive(forward, turn) {
+      // Stick right (turn > 0) is clockwise = negative yaw rate in the simulator.
+      cmd(`vx=${(forward * maxForward).toFixed(3)}&vy=0&wz=${(-turn * maxTurn).toFixed(3)}`);
+    },
+    stopMove() { cmd('stop=1'); },
+  };
+}

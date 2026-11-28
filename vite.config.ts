@@ -11,6 +11,13 @@ export default defineConfig({
     // Single unified WebSocket upgrade proxy for the BLE backend
     // (HTTP paths still go through robotProxyPlugin)
     proxy: {
+      // The MuJoCo-Go2 simulator (python -m go2.service --port 8399, or `npm run sim:mock`).
+      // Proxied same-origin so the page needs no CORS changes in the simulator.
+      '/sim': {
+        target: process.env.GO2_SIM_URL ?? 'http://127.0.0.1:8399',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/sim/, ''),
+      },
       '/ble-api/ws': {
         target: 'ws://127.0.0.1:5051',
         ws: true,

@@ -1,5 +1,9 @@
 import { renderHome, renderTools } from '../mobile/home';
 import { preview } from '../mobile/platform';
+import type { PocketDeps } from '../ai/pocket-adapter';
+import { simSession } from '../ai/sim-session';
+import { SimStage } from './components/sim-stage';
+import { SimMapper } from './components/sim-minimap';
 import { prepareRobotNetwork, releaseRobotNetwork, wifiSettings } from '../mobile/native-device';
 import type { ConnectionMode, ConnectionCallbacks, ConnectionConfig, ConnectionState, DataChannelMessage } from '../types';
 import { ConnectionPanel } from './connection-panel';
@@ -43,7 +47,8 @@ import { AudioRecorder, convertFileToWav } from './audio-recorder';
 import type { WebRTCConnection } from '../connection/webrtc';
 import type { Scene3D } from './scene/scene';
 
-type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
+
+type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
 
 /** Translate raw connector errors into user-facing messages. The G1
  *  RockChip accepts a single WebRTC client at a time — 429 on con_ing
@@ -92,7 +97,148 @@ export class App {
   }
   private mobileJoysticks: Joystick[] = [];
 
+  /** Set by the AI panel: cancels a running AI plan when a human takes over or the app suspends. */
+  aiInterrupt: ((reason: string) => void) | null = null;
+  private ai: import('./components/ai-panel').AiPanel | null = null;
+
+  // ── Simulator option on the Drive screen ──
+  private simStage: SimStage | null = null;
+  private simBar: HTMLElement | null = null;
+  private simHooked = false;
+  private simMapper: SimMapper | null = null;
+
+  private ensureSimStyle(): void {
+    if (document.getElementById('drive-sim-style')) return;
+    const st = document.createElement('style'); st.id = 'drive-sim-style';
+    st.textContent = `
+.drive-sim-stage{position:absolute;inset:0;z-index:0}
+.control-screen.sim-on .video-bg-fullscreen,.control-screen.sim-on .noise-bg-fullscreen,.control-screen.sim-on #three-canvas,.control-screen.sim-on .pip-camera{display:none!important}
+.pocket-sim-bar{position:absolute;left:50%;transform:translateX(-50%);top:74px;z-index:6;display:flex;flex-direction:row;gap:8px;align-items:center;pointer-events:auto}
+.pocket-sim-bar button{min-height:46px;min-width:76px;padding:8px 14px;border-radius:14px;border:1px solid var(--pocket-line);background:var(--pocket-surface);color:var(--pocket-ink);font:650 15px inherit;box-shadow:var(--pocket-shadow);cursor:pointer}
+.pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent);border-color:var(--pocket-accent)}
+.pocket-sim-bar .sim-extra{display:none;flex-direction:row;gap:8px}
+.control-screen.sim-on .pocket-sim-bar .sim-extra{display:flex}
+.pocket-sim-info{position:absolute;left:50%;transform:translateX(-50%);top:128px;z-index:6;font-size:12px;color:var(--pocket-muted);background:var(--pocket-surface);border:1px solid var(--pocket-line);border-radius:10px;padding:3px 10px;pointer-events:none;display:none}
+.control-screen.sim-on .pocket-sim-info{display:block}
+`;
+    document.head.appendChild(st);
+  }
+
+  /** The Sim toggle (and, while on, Lidar / View buttons). */
+  private buildSimBar(): void {
+    if (!this.controlUi) return;
+    this.ensureSimStyle();
+    const bar = document.createElement('div'); bar.className = 'pocket-sim-bar';
+    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'sim-toggle'; toggle.textContent = 'Sim';
+    toggle.setAttribute('aria-label', 'Drive the simulator instead of the robot');
+    toggle.addEventListener('click', () => simSession.set(simSession.active ? 'real' : 'sim'));
+    const extra = document.createElement('div'); extra.className = 'sim-extra';
+    const lidar = document.createElement('button'); lidar.type = 'button'; lidar.textContent = 'Lidar';
+    lidar.addEventListener('click', () => { lidar.classList.toggle('on', !!this.simStage?.setLidar(!this.simStage.lidarOn)); });
+    const view = document.createElement('button'); view.type = 'button'; view.textContent = 'View: Chase';
+    view.addEventListener('click', () => { const m = this.simStage?.cycleCam(); if (m) view.textContent = `View: ${m[0].toUpperCase()}${m.slice(1)}`; });
+    const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Reset';
+    reset.addEventListener('click', () => { simSession.port().reset(); this.simStage?.clearTrail(); });
+    const mapBtn = document.createElement('button'); mapBtn.type = 'button'; mapBtn.textContent = 'Auto-map'; mapBtn.className = 'sim-map-btn';
+    mapBtn.addEventListener('click', () => {
+      if (this.simMapper) { this.simMapper.destroy(); this.simMapper = null; mapBtn.classList.remove('on'); return; }
+      const m = new SimMapper(simSession.port(), () => mapBtn.classList.remove('on'));
+      this.simMapper = m; this.controlUi?.appendChild(m.el); mapBtn.classList.add('on');
+      void m.start(this.simStage?.bounds ?? [-3.5, -3, 5.5, 3.5]).then(ok => { if (!ok) mapBtn.classList.remove('on'); });
+    });
+    extra.append(lidar, view, mapBtn, reset); bar.append(toggle, extra);
+    const info = document.createElement('div'); info.className = 'pocket-sim-info'; info.id = 'pocket-sim-info';
+    this.controlUi.append(bar, info); this.simBar = bar;
+    if (!this.simHooked) { this.simHooked = true; simSession.onChange(() => this.applySimMode()); }
+  }
+
+  /** Show the simulator's world as the Drive screen's main view when the Simulator is selected. */
+  private applySimMode(): void {
+    const on = simSession.active && this.currentScreen === 'control' && !!this.controlUi;
+    if (on && !this.simStage) {
+      this.mobileSuspend();                         // let go of anything held on the real dog
+      const host = document.createElement('div'); host.className = 'drive-sim-stage'; host.id = 'drive-sim-stage';
+      this.root.insertBefore(host, this.controlUi);
+      this.simStage = new SimStage(host, { port: simSession.port(), onInfo: t => { const i = document.getElementById('pocket-sim-info'); if (i) i.textContent = t; } });
+    } else if (!on && this.simStage) {
+      simSession.port().drive(0, 0); this.destroySimStage();
+    }
+    this.root.classList.toggle('sim-on', on);
+    this.simBar?.querySelector('.sim-toggle')?.classList.toggle('on', on);
+  }
+
+  private destroySimStage(): void {
+    this.simMapper?.destroy(); this.simMapper = null;
+    this.simStage?.destroy(); this.simStage = null;
+    document.getElementById('drive-sim-stage')?.remove();
+    this.root.classList.remove('sim-on');
+  }
+
+  /** The AI companion page: a module of the app, loaded on first use. */
+  /** AI companion settings (the approved design): switches and provider, no emulator. */
+  private showAiSettingsScreen(): void {
+    this.currentScreen = 'ai';
+    this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
+    this.btStatusIcon?.setVisible(true); this.themeToggle?.setVisible(true);
+    void import('./components/ai-settings-page').then(({ renderAiSettings }) => {
+      if (this.currentScreen === 'ai') renderAiSettings(this.root, t => this.mobileNavigate(t));
+    }).catch(error => console.error('AI settings failed to load', error));
+  }
+
+  private showAiAskScreen(): void {
+    this.currentScreen = 'ai-ask';
+    this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
+    this.btStatusIcon?.setVisible(true); this.themeToggle?.setVisible(true);
+    const page = document.createElement('main'); page.className = 'pocket-tools';
+    page.innerHTML = '<div class="pocket-eyebrow">YOUR ROBOT, YOUR WORDS.</div><h1>Ask Go</h1><p class="pocket-subtitle">Type, talk, or pick a routine. Check the plan, then run it.</p>';
+    this.root.appendChild(page);
+    void (async () => {
+      try {
+        if (!this.ai) {
+          const [{ AiPanel }, { createPocketPort }] = await Promise.all([import('./components/ai-panel'), import('../ai/pocket-adapter')]);
+          this.ai = new AiPanel(createPocketPort(this.aiPortDeps()));
+          this.aiInterrupt = reason => this.ai?.interrupt(reason);
+        }
+        if (this.currentScreen === 'ai-ask') this.ai.mount(page);
+      } catch (error) {
+        console.error('AI companion failed to load', error);
+        const msg = document.createElement('p'); msg.textContent = 'The AI companion could not load. Please reopen the app.'; page.appendChild(msg);
+      }
+    })();
+  }
+  /** Latest odometry/orientation/posture for the AI layer (from LF_SPORT_MOD_STATE). */
+  private aiLive: { position?: number[]; quaternion?: number[]; go2State?: string } = {};
+
+  /** Callbacks the AI layer uses to drive the real dog through this app's existing request path. */
+  aiPortDeps(): PocketDeps {
+    return {
+      isConnected: () => !preview && !!this.dataHandler && !!this.webrtc,
+      isEstopped: () => this.emergencyStopped,
+      sendSport: (apiId, param) => {
+        if (this.emergencyStopped) return;
+        this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, apiId, param, { label: `ai ${apiId}` });
+      },
+      setStick: (forward, turn) => {
+        if (this.emergencyStopped) { this.joystickState = { lx: 0, ly: 0, rx: 0, ry: 0 }; return; }
+        // forward on the left stick's Y, turn on the right stick's X: the same axes a person would use.
+        this.joystickState = { lx: 0, ly: forward, rx: turn, ry: 0 };
+        // The 20 Hz publisher (and its release ticks) only runs on the control screen.
+        if (!this.joystickTimer) this.startJoystickLoop();
+      },
+      sendStopMove: () => {
+        this.publishRequestLogged(RTC_TOPIC.SPORT_MOD, SPORT_CMD.StopMove, '{}', { label: 'ai stop', priority: true });
+      },
+      state: () => ({
+        batteryPercent: this.robotState.batteryPercent,
+        position: this.aiLive.position,
+        quaternion: this.aiLive.quaternion,
+        go2State: this.aiLive.go2State,
+      }),
+    };
+  }
+
   mobileSuspend(): void {
+    this.aiInterrupt?.('Manual control or the app was suspended');
     this.trickOrTreat?.cancel();
     const wasControlling = this.joystickTimer !== null || this.activeSourceId !== null;
     this.joystickState = { lx: 0, ly: 0, rx: 0, ry: 0 };
@@ -108,11 +254,12 @@ export class App {
   mobileNavigate(target: string): void {
     if (target === 'disconnect') { this.disconnect(); return; }
     const screen = this.currentScreen;
+    if (screen === 'ai-ask' && target !== 'ai-ask') this.ai?.unmount();
     if (!['landing','hub','connection'].includes(screen)) this.goToHub();
     if (screen === 'connection') { this.connectionPanel?.destroy(); this.connectionPanel = null; }
     this.connectionTab = target === 'control' || target === 'mapping' ? target
       : target === 'home' || target === 'connection' ? 'home' : 'tools';
-    if (!this.webrtc && !preview && !['home','tools','bt','account','app-settings','connection'].includes(target)) { this.showConnectionScreen(); return; }
+    if (!this.webrtc && !preview && !(simSession.active && target === 'control') && !['home','tools','bt','account','app-settings','connection','ai','ai-ask'].includes(target)) { this.showConnectionScreen(); return; }
     switch (target) {
       case 'home': this.webrtc ? this.showHubScreen() : this.showLandingScreen(); break;
       case 'connection': this.showConnectionScreen(); break;
@@ -125,6 +272,8 @@ export class App {
       case 'bt': this.btFromLanding = !this.webrtc; this.showBtScreen(); break;
       case 'account': this.accountFromLanding = !this.webrtc; this.showAccountScreen(); break;
       case 'app-settings': this.showAppSettingsScreen(); break;
+      case 'ai': this.showAiSettingsScreen(); break;
+      case 'ai-ask': this.showAiAskScreen(); break;
       default:
         this.currentScreen = 'tools'; this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
         renderTools(this.root, target => this.mobileNavigate(target), !!this.webrtc);
@@ -417,6 +566,7 @@ export class App {
   }
 
   private showControlUi(): void {
+    this.destroySimStage();
     this.driveViewport?.destroy(); this.driveViewport = null;
     this.clearMainVideo();
     this.currentScreen = 'control';
@@ -490,6 +640,11 @@ export class App {
       button.innerHTML = glyph + (label === 'Stop' ? '' : `<span>${label}</span>`);
       button.setAttribute('aria-label', label === 'Stop' ? 'Stop moving' : label);
       button.addEventListener('click', () => {
+        if (simSession.active) {
+          const p = simSession.port();
+          if (api === SPORT_CMD.StopMove) { this.simMapper?.stop('Stopped'); p.drive(0, 0); p.stopMove(); } else { this.simMapper?.stop('Stopped: you took over'); p.sport(api); }
+          return;
+        }
         if (preview) return;
         if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
         this.mobileSuspend();
@@ -519,6 +674,7 @@ export class App {
       error: message => this.notifyBlocked(message),
     });
     demo.addEventListener('click', () => {
+      if (simSession.active) { this.notifyBlocked('Trick or Treat needs the real dog.'); return; }
       if (preview) return;
       if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
       if (demo.disabled) return;
@@ -533,6 +689,7 @@ export class App {
     const w1 = document.createElement('div');
     w1.className = 'wrapper-1';
     this.mobileJoysticks.push(new Joystick(w1, (out) => {
+      if (out.x !== 0 || out.y !== 0) this.aiInterrupt?.('Manual control');
       this.joystickState.lx = out.x;
       this.joystickState.ly = out.y;
     }, () => {
@@ -545,6 +702,8 @@ export class App {
     const w2 = document.createElement('div');
     w2.className = 'wrapper-2';
     this.actionBar = new ActionBar(w2, (action) => {
+      this.aiInterrupt?.('Manual action');
+      if (simSession.active) { simSession.port().sport(action.apiId); return; }   // Simulator selected
       this.trickOrTreat?.cancel();
       if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); return; }
       if (!this.r1ClickGuard(action)) return;
@@ -581,6 +740,7 @@ export class App {
     const w3 = document.createElement('div');
     w3.className = 'wrapper-3';
     this.mobileJoysticks.push(new Joystick(w3, (out) => {
+      if (out.x !== 0 || out.y !== 0) this.aiInterrupt?.('Manual control');
       this.joystickState.rx = out.x;
       this.joystickState.ry = out.y;
     }, () => {
@@ -592,6 +752,7 @@ export class App {
 
     this.controlUi.appendChild(opWrapper);
 
+    this.buildSimBar(); this.applySimMode();
     this.startJoystickLoop();
     this.driveViewport = new DriveViewport(this.root, {
       mode: () => this.viewMode,
@@ -844,6 +1005,7 @@ export class App {
 
   private goToHub(): void {
     this.mobileSuspend();
+    this.destroySimStage();
     this.driveViewport?.destroy(); this.driveViewport = null;
     // Clean up control UI resources without disconnecting
     this.stopJoystickLoop();
@@ -1057,6 +1219,7 @@ export class App {
         } else {
           this.joystickReleaseTicks--;
         }
+        if (simSession.active) { if (!this.emergencyStopped) simSession.port().drive(ly, rx); return; }
         if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); this.joystickReleaseTicks = 0; return; }
         this.dataHandler?.publish(RTC_TOPIC.WIRELESS_CONTROLLER, { lx, ly, rx, ry, keys });
         return;
@@ -1073,6 +1236,11 @@ export class App {
         return;
       } else {
         this.joystickReleaseTicks--;
+      }
+      if (simSession.active) {   // Simulator selected: never touch the real dog
+        if (inUse && this.simMapper?.active) this.simMapper.stop('Stopped: you took over');
+        if (!this.emergencyStopped && !(this.simMapper?.active)) simSession.port().drive(ly, rx);
+        return;
       }
       if (this.isEmergencyStopped()) { this.notifyEstopBlocked(); this.joystickReleaseTicks = 0; return; }
       this.dataHandler?.publish(RTC_TOPIC.WIRELESS_CONTROLLER, { lx, ly, rx, ry });
@@ -1660,6 +1828,12 @@ export class App {
     // would still see all gestures greyed.
     const currentMode = d.mode ?? d.fsm_id;
 
+    this.aiLive.position = d.position;
+    this.aiLive.quaternion = d.imu_state?.quaternion;
+    this.aiLive.go2State = isG1Family(cloudApi.connectFamily) ? undefined : go2DecodeState(
+      { mode: d.mode, gait_type: d.gait_type, error_code: d.error_code },
+      this.robotState.motionMode,
+    );
     if (d.position) this.robotState.position = d.position;
     if (d.velocity) this.robotState.velocity = d.velocity;
     if (currentMode !== undefined) this.robotState.mode = currentMode;
@@ -2629,6 +2803,7 @@ export class App {
   private sendStop(active: boolean): void {
     this.emergencyStopped = active;
     if (!active) return;
+    if (simSession.active) { this.simMapper?.stop('Stopped'); const p = simSession.port(); p.drive(0, 0); p.stopMove(); return; }   // Simulator selected
     this.trickOrTreat?.cancel();
     // E-stop sends a priority Damp request. For G1/R1 the damp command
     // is encoded as api_id=7101 (G1State) with parameter {"data":1};
