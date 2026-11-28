@@ -123,12 +123,17 @@ export class App {
 .pocket-sim-bar button{flex:0 0 auto;scroll-snap-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:50px;height:52px;padding:0;border-radius:16px;border:0;background:transparent;color:var(--pocket-ink);font-family:inherit;box-shadow:none;cursor:pointer;transition:background .15s,transform .1s}
 .pocket-sim-bar button:active{transform:scale(.94)}
 .pocket-sim-bar button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.pocket-sim-bar button .dl{font:650 10px/1 inherit;font-family:inherit;letter-spacing:.01em;white-space:nowrap;opacity:.85}
+.pocket-sim-bar button .dl{font-weight:650;font-size:10px;line-height:1;font-family:inherit;letter-spacing:.01em;white-space:nowrap;opacity:.85}
 .pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent);box-shadow:0 4px 14px -4px color-mix(in srgb,var(--pocket-accent) 70%,transparent)}
 .pocket-sim-bar button.voice-talk{width:58px;height:56px;border-radius:20px;background:color-mix(in srgb,var(--pocket-accent) 16%,transparent);color:var(--pocket-accent)}
 .pocket-sim-bar button.voice-talk.on{background:var(--pocket-accent);color:var(--pocket-on-accent);animation:dockpulse 1.4s ease-out infinite}
 @keyframes dockpulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pocket-accent) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
 .pocket-sim-bar button.voice-speak:not(.on){opacity:.6}
+.pocket-sim-bar.hidden{display:none!important}
+.pocket-dock-handle{position:absolute;left:50%;transform:translateX(-50%);bottom:max(166px,calc(env(safe-area-inset-bottom,0px) + 166px));z-index:7;width:44px;height:22px;border-radius:12px;border:1px solid rgba(255,255,255,.13);background:rgba(14,30,35,.62);color:#eaf4f0;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.pocket-dock-handle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+.pocket-dock-handle.shut{bottom:max(100px,calc(env(safe-area-inset-bottom,0px) + 100px))}
+.pocket-dock-handle.shut svg{transform:rotate(180deg)}
 .pocket-sim-bar .sim-only{display:none!important}
 .control-screen.sim-on .pocket-sim-bar .sim-only{display:flex!important}
 .control-screen.sim-on .battery-icon,.control-screen.sim-on .motor-temp-label,.control-screen.sim-on .net-type-label,.control-screen.sim-on .nav-bar-right .nav-divider{display:none!important}
@@ -139,10 +144,10 @@ export class App {
 .pocket-voice-hud .vh-go{font-weight:650;font-size:16px}
 .pocket-voice-hud .vh-steps{margin-top:4px;color:var(--pocket-muted);font-size:13px}
 .pocket-voice-hud .vh-row{display:flex;gap:8px;margin-top:8px}
-.pocket-voice-hud button{min-height:38px;padding:6px 14px;border-radius:12px;border:1px solid var(--pocket-line);background:var(--pocket-soft);color:var(--pocket-ink);font:650 14px inherit;font-family:inherit;cursor:pointer}
+.pocket-voice-hud button{min-height:38px;padding:6px 14px;border-radius:12px;border:1px solid var(--pocket-line);background:var(--pocket-soft);color:var(--pocket-ink);font-weight:650;font-size:14px;font-family:inherit;cursor:pointer}
 .pocket-voice-hud button.go{background:var(--pocket-accent);color:var(--pocket-on-accent);border-color:var(--pocket-accent)}
 .pocket-voice-hud .vh-x{position:absolute;right:6px;top:4px;min-height:30px;padding:2px 9px;border:0;background:transparent;color:var(--pocket-muted)}
-.pocket-sim-info{position:absolute;left:50%;transform:translateX(-50%);top:104px;z-index:6;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;color:var(--pocket-ink);background:color-mix(in srgb,var(--pocket-surface) 55%,transparent);border:1px solid color-mix(in srgb,var(--pocket-line) 70%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:999px;padding:5px 11px;pointer-events:none;display:none;white-space:nowrap}
+.pocket-sim-info{position:absolute;left:50%;transform:translateX(-50%);top:72px;z-index:6;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;color:var(--pocket-ink);background:color-mix(in srgb,var(--pocket-surface) 55%,transparent);border:1px solid color-mix(in srgb,var(--pocket-line) 70%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:999px;padding:5px 11px;pointer-events:none;display:none;white-space:nowrap}
 .control-screen.sim-on .pocket-sim-info{display:block}
 `;
     document.head.appendChild(st);
@@ -207,7 +212,12 @@ export class App {
     const reset = sim('sim-reset', 'Reset', () => { simSession.port().reset(); this.simStage?.clearTrail(); });
     bar.append(toggle, talk, speak, sep, lidar, eyes, view, mapBtn, sceneBtn, reset);
     const info = document.createElement('div'); info.className = 'pocket-sim-info'; info.id = 'pocket-sim-info';
-    this.controlUi.append(bar, info); this.simBar = bar;
+    const handle = document.createElement('button'); handle.type = 'button'; handle.className = 'pocket-dock-handle';
+    handle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    const paintHandle = (): void => { const shut = localStorage.getItem('go2_dock_hidden_v1') === '1'; bar.classList.toggle('hidden', shut); handle.classList.toggle('shut', shut); handle.setAttribute('aria-label', shut ? 'Show the controls bar' : 'Hide the controls bar'); handle.title = handle.getAttribute('aria-label') ?? ''; };
+    handle.addEventListener('click', () => { try { localStorage.setItem('go2_dock_hidden_v1', localStorage.getItem('go2_dock_hidden_v1') === '1' ? '0' : '1'); } catch { /* ignore */ } paintHandle(); });
+    paintHandle();
+    this.controlUi.append(bar, handle, info); this.simBar = bar;
     if (!this.simHooked) { this.simHooked = true; simSession.onChange(() => this.applySimMode()); }
   }
 
