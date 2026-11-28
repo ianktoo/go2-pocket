@@ -49,7 +49,7 @@ import type { WebRTCConnection } from '../connection/webrtc';
 import type { Scene3D } from './scene/scene';
 
 
-type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'sim-map' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
+type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'ai-check' | 'sim-map' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
 
 /** Translate raw connector errors into user-facing messages. The G1
  *  RockChip accepts a single WebRTC client at a time — 429 on con_ing
@@ -198,6 +198,21 @@ export class App {
     }).catch(error => console.error('Simulator map failed to load', error));
   }
 
+  /** The safety checklist: automatic checks plus things you tick after doing them. */
+  private showAiCheckScreen(): void {
+    this.currentScreen = 'ai-check';
+    this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
+    this.btStatusIcon?.setVisible(true); this.themeToggle?.setVisible(true);
+    void import('./components/ai-safety-page').then(({ renderSafetyPage }) => {
+      if (this.currentScreen !== 'ai-check') return;
+      renderSafetyPage(this.root, {
+        navigate: t => this.mobileNavigate(t),
+        base: () => ({ usingSim: simSession.active, connected: !preview && !!this.dataHandler && !!this.webrtc,
+          dogBattery: this.robotState.batteryPercent, estopped: this.emergencyStopped }),
+      });
+    }).catch(error => console.error('Safety checklist failed to load', error));
+  }
+
   /** AI companion settings (the approved design): switches and provider, no emulator. */
   private showAiSettingsScreen(): void {
     this.currentScreen = 'ai';
@@ -221,6 +236,7 @@ export class App {
           const [{ AiPanel }, { createPocketPort }] = await Promise.all([import('./components/ai-panel'), import('../ai/pocket-adapter')]);
           this.ai = new AiPanel(createPocketPort(this.aiPortDeps()));
           this.aiInterrupt = reason => this.ai?.interrupt(reason);
+          this.ai.openChecklist = () => this.mobileNavigate('ai-check');
         }
         if (this.currentScreen === 'ai-ask') this.ai.mount(page);
       } catch (error) {
@@ -283,7 +299,7 @@ export class App {
     if (screen === 'connection') { this.connectionPanel?.destroy(); this.connectionPanel = null; }
     this.connectionTab = target === 'control' || target === 'mapping' ? target
       : target === 'home' || target === 'connection' ? 'home' : 'tools';
-    if (!this.webrtc && !preview && !(simSession.active && (target === 'control' || target === 'mapping')) && !['home','tools','bt','account','app-settings','connection','ai','ai-ask'].includes(target)) { this.showConnectionScreen(); return; }
+    if (!this.webrtc && !preview && !(simSession.active && (target === 'control' || target === 'mapping')) && !['home','tools','bt','account','app-settings','connection','ai','ai-ask','ai-check'].includes(target)) { this.showConnectionScreen(); return; }
     switch (target) {
       case 'home': this.webrtc ? this.showHubScreen() : this.showLandingScreen(); break;
       case 'connection': this.showConnectionScreen(); break;
@@ -298,6 +314,7 @@ export class App {
       case 'app-settings': this.showAppSettingsScreen(); break;
       case 'ai': this.showAiSettingsScreen(); break;
       case 'ai-ask': this.showAiAskScreen(); break;
+      case 'ai-check': this.showAiCheckScreen(); break;
       default:
         this.currentScreen = 'tools'; this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
         renderTools(this.root, target => this.mobileNavigate(target), !!this.webrtc);

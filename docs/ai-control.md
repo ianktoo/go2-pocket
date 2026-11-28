@@ -194,3 +194,13 @@ Nothing is committed.
   running (`/world/load?name=...`; the dog starts again at the origin).
 - **Maps screen with the Simulator selected** shows a large map the dog builds by itself (Start / Stop), the world name,
   and Change scene. "Use the robot's own maps" switches back to the robot's Maps.
+
+## Safety checklist (in the app)
+AI companion > **Safety checklist** (also a status line at the top of the Ask screen). Thirteen items in three groups:
+- **Checked by the app, live:** connected to the dog, dog and phone batteries at least 30%, red e-stop released, Desk mode
+  on, Ask before moving on, wake word off. Each shows a green tick or a red ! with what to fix.
+- **You tick after doing them:** clear flat space, tested the red e-stop, tested STOP, checked turning, someone watching
+  the dog, tested the connection at the venue, backup (official Unitree app) ready.
+- Ticks last 12 hours, then start over. **Reset checklist** clears them.
+- If you press Run on the **real dog** with the checklist unfinished, the app lists what is open and asks: Open the
+  checklist, Run anyway, or Cancel. The simulator never asks.

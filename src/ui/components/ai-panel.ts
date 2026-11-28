@@ -20,6 +20,7 @@ import { ROUTINES, planForRoutine } from '../../ai/routines';
 import { Sequencer, realEnv, type StepStatus } from '../../ai/sequencer';
 import type { SimPort } from '../../ai/sim-adapter';
 import { native } from '../../mobile/platform';
+import { checklistState, confirmWithoutChecklist } from './ai-safety-page';
 import { simSession, DEFAULT_SIM_URL, type ControlTarget } from '../../ai/sim-session';
 import { VoiceController, type VoiceState } from '../../ai/voice';
 import { SimView, type SimHost, type HostEvent } from './sim-view';
@@ -71,6 +72,9 @@ export class AiPanel {
   private micBtn = document.createElement('button');
   private wakeBox = document.createElement('input');
   private simView: SimView | null = null;
+  /** Set by the app: open the safety checklist screen. */
+  openChecklist: (() => void) | null = null;
+  private checkChip = document.createElement('button');
   private listeners = new Set<(e: HostEvent) => void>();
   private planSteps: Array<{ text: string; status: string }> = [];
   private emit(e: HostEvent): void { for (const l of this.listeners) { try { l(e); } catch { /* a view must never break the controller */ } } }
@@ -312,7 +316,9 @@ export class AiPanel {
       routines.appendChild(b);
     }
     this.logBox.className = 'go2ai-log';
-    this.main.append(head, targetRow, this.simFrameBox, deskRow, stop, inRow, voiceRow, this.planBox, routinesTitle, routines, this.logBox);
+    this.checkChip.type = 'button'; this.checkChip.style.cssText = 'width:100%;text-align:left;margin:4px 0 2px';
+    this.checkChip.addEventListener('click', () => this.openChecklist?.());
+    this.main.append(head, this.checkChip, targetRow, this.simFrameBox, deskRow, stop, inRow, voiceRow, this.planBox, routinesTitle, routines, this.logBox);
     this.refreshTargetButtons(); this.refreshRoutines();
     this.log('sys', 'Type a request or pick a routine. STOP (or Esc) cancels at any time.');
   }
@@ -335,6 +341,7 @@ export class AiPanel {
     this.main.querySelectorAll<HTMLButtonElement>('button.seg').forEach(b => b.classList.toggle('on', b.dataset.t === this.target));
   }
   private refreshStatus(): void {
+    this.refreshChecklistChip();
     const s = this.port().snapshot();
     const ok = s.connected && !s.estopped;
     this.chip.className = `go2ai-chip ${ok ? 'ok' : 'bad'}`;
@@ -470,7 +477,28 @@ export class AiPanel {
     if (st === 'failed') li.style.color = '#ff8a80'; else if (st === 'stopped') li.style.color = '#ffcc80'; else if (st === 'done') li.style.color = '#7ddc8a';
   }
 
+  /** What the checklist can see about the real dog right now. */
+  private checklistNow(): { ready: boolean; pending: string[]; done: number; total: number } {
+    const r = this.real.snapshot();
+    return checklistState({ usingSim: simSession.active, connected: r.connected, dogBattery: r.batteryPercent, estopped: r.estopped });
+  }
+
+  private refreshChecklistChip(): void {
+    if (simSession.active) { this.checkChip.textContent = 'Safety checklist: using the simulator'; return; }
+    const c = this.checklistNow();
+    this.checkChip.textContent = c.ready ? 'Safety checklist: ready ✓' : `Safety checklist: ${c.done} of ${c.total} done. Tap to open.`;
+  }
+
   private async run(): Promise<void> {
+    if (!this.pending || this.seq?.running) return;
+    if (!simSession.active) {      // the real dog: ask once if the checklist is unfinished
+      const c = this.checklistNow();
+      if (!c.ready) {
+        const choice = await confirmWithoutChecklist(c.pending);
+        if (choice === 'open') { this.openChecklist?.(); return; }
+        if (choice === 'cancel') return;
+      }
+    }
     if (!this.pending || this.seq?.running) return;
     const port = this.port();
     // Posture may have changed since the preview: re-validate against the live state.

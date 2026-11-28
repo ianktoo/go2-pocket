@@ -37,6 +37,7 @@ const {outputFiles} = await build({
       export * from './src/ui/scene/gait.ts';
       export * from './src/mobile/routes.ts';
       export * from './src/ai/sim-transport.ts';
+      export * from './src/ai/safety-check.ts';
       export * from './src/ai/llm/index.ts';
       export {redact} from './src/ui/redact.ts';
       export {SPORT_CMD} from './src/protocol/topics.ts';
@@ -63,6 +64,7 @@ const {
   matchWake, isStopPhrase, VoiceController,
   footForward, footInverse, footTarget, legJoints, FOOT_X0, FOOT_Z0, DUTY, LEG_Y,
   nativeRoute, isSimHost, resolveSim, worldBounds,
+  ITEMS, autoStatus, loadTicks, setTick, resetTicks, summarize, TICK_LIFETIME_MS, MIN_BATTERY,
 } = m;
 
 let passed = 0;
@@ -838,6 +840,47 @@ await t('worldBounds: just inside the outer walls, always including the start; n
     items: [box(5.5, 0, 0.1, 3.6), box(2, 3.5, 3.6, 0.1), box(2, -3.5, 3.6, 0.1), box(-1.6, 0, 0.1, 3.6)]};
   const b = worldBounds(w); assert.ok(b[0] < 0 && b[1] < 0 && b[2] > 4 && b[3] > 3 && b[0] >= -1.6 && b[2] <= 5.5 && b[3] <= 3.5, JSON.stringify(b));
   assert.equal(worldBounds({...w, items: [{...box(0, 0, 1, 1), solid: false}]}), null);
+});
+
+// ───────────────────────── safety checklist ─────────────────────────
+const good = {usingSim: false, connected: true, dogBattery: 80, phoneBattery: 70, estopped: false, desk: true, askFirst: true, wake: false};
+await t('checklist: items are unique, automatic ones have a live result, manual ones do not', () => {
+  assert.equal(new Set(ITEMS.map(i => i.id)).size, ITEMS.length);
+  for (const i of ITEMS) { const r = autoStatus(i.id, good); if (i.kind === 'auto') assert.ok(r && r.ok && r.text, i.id); else assert.equal(r, null, i.id); assert.ok(i.title && i.hint); }
+  assert.ok(ITEMS.some(i => i.id === 'estop-test') && ITEMS.some(i => i.id === 'stop-test') && ITEMS.some(i => i.id === 'turn-test'));
+});
+await t('checklist: automatic checks fail for the right reasons', () => {
+  const bad = patch => autoStatus(patch.id, {...good, ...patch.over});
+  assert.equal(bad({id: 'connected', over: {connected: false}}).ok, false);
+  assert.equal(bad({id: 'battery', over: {dogBattery: 0}}).ok, false, 'battery unknown is not OK');
+  assert.equal(bad({id: 'battery', over: {dogBattery: MIN_BATTERY - 1}}).ok, false);
+  assert.equal(bad({id: 'battery', over: {dogBattery: MIN_BATTERY}}).ok, true);
+  assert.equal(bad({id: 'battery', over: {phoneBattery: 12}}).ok, false); assert.match(bad({id: 'battery', over: {phoneBattery: 12}}).text, /phone 12%/);
+  assert.equal(bad({id: 'battery', over: {phoneBattery: null}}).ok, true, 'a device that cannot report its battery is not a failure');
+  assert.equal(bad({id: 'estop-off', over: {estopped: true}}).ok, false);
+  assert.equal(bad({id: 'desk', over: {desk: false}}).ok, false); assert.equal(bad({id: 'ask', over: {askFirst: false}}).ok, false); assert.equal(bad({id: 'wake-off', over: {wake: true}}).ok, false);
+  assert.equal(bad({id: 'connected', over: {usingSim: true, connected: false}}).ok, true, 'the simulator needs no robot');
+});
+await t('checklist: ticks are remembered, expire after 12 hours, ignore unknown ids, and can be undone', () => {
+  store.clear(); resetTicks(); const t0 = 1_000_000;
+  assert.deepEqual(loadTicks(t0).done, {});
+  setTick('estop-test', true, t0); setTick('stop-test', true, t0 + 1000); setTick('not-a-real-item', true, t0); setTick('desk', true, t0);   // desk is automatic: not tickable
+  assert.deepEqual(Object.keys(loadTicks(t0 + 2000).done).sort(), ['estop-test', 'stop-test']);
+  setTick('stop-test', false, t0 + 3000); assert.deepEqual(Object.keys(loadTicks(t0 + 4000).done), ['estop-test']);
+  assert.deepEqual(Object.keys(loadTicks(t0 + TICK_LIFETIME_MS - 1000).done), ['estop-test'], 'still valid just before 12 h');
+  assert.deepEqual(loadTicks(t0 + TICK_LIFETIME_MS + 5000).done, {}, 'gone after 12 h');
+  store.set('go2_ai_safety_ticks_v1', '{broken'); assert.deepEqual(loadTicks(t0).done, {}, 'corrupt data is ignored');
+  resetTicks(); assert.deepEqual(loadTicks(t0).done, {});
+});
+await t('checklist: ready only when every automatic check passes and every manual item is ticked', () => {
+  const allManual = Object.fromEntries(ITEMS.filter(i => i.kind === 'manual').map(i => [i.id, true]));
+  const full = summarize(good, {at: 0, done: allManual});
+  assert.equal(full.ready, true); assert.equal(full.done, full.total); assert.equal(full.total, ITEMS.length); assert.deepEqual(full.pending, []);
+  const noTicks = summarize(good, {at: 0, done: {}}); assert.equal(noTicks.ready, false); assert.equal(noTicks.done, ITEMS.filter(i => i.kind === 'auto').length);
+  assert.ok(noTicks.pending.includes('Tested STOP'));
+  const deskOff = summarize({...good, desk: false}, {at: 0, done: allManual}); assert.equal(deskOff.ready, false); assert.deepEqual(deskOff.pending, ['Desk mode is on']);
+  const none = summarize({usingSim: false, connected: false, dogBattery: 0, phoneBattery: null, estopped: false, desk: false, askFirst: false, wake: true}, {at: 0, done: {}});
+  assert.equal(none.ready, false); assert.ok(none.pending.length >= 8);
 });
 
 // ───────────────────────── report ─────────────────────────

@@ -9,6 +9,7 @@ import { createProvider, PRESETS } from '../../ai/llm';
 import { planFromText } from '../../ai/planner';
 import { DEFAULT_SIM_URL, simSession } from '../../ai/sim-session';
 import { gfx, autoPreset, type Preset } from '../gfx-settings';
+import { ITEMS, loadTicks } from '../../ai/safety-check';
 
 /** Preferences shared with the Ask screen (plain localStorage, read when that screen opens). */
 export const AI_PREFS = { desk: 'go2_ai_desk_v1', speak: 'go2_ai_speak_v1', tap: 'go2_ai_tap_v1', wake: 'go2_ai_wake_v1' } as const;
@@ -110,6 +111,11 @@ export function renderAiSettings(parent: HTMLElement, navigate: (screen: string)
     <h1>AI companion</h1>
     <p class="pocket-subtitle" style="margin-bottom:0">Say or type what you want. Go plans it, you check it, then it moves.</p>
     <button class="aiset-ask" type="button" data-ask>${svg(I.brain)}<span>Ask Go something<small>Type, talk, or run a show routine.</small></span>${svg(I.go, 'go')}</button>
+
+    <button class="aiset-card aiset-row" type="button" data-check style="width:100%;text-align:left;margin-top:16px;border-top:1px solid var(--pocket-line)">
+      <span class="aiset-tile peach">${svg(I.stop)}</span>
+      <span class="t"><b>Safety checklist</b><small data-check-note>Go through it before the dog moves.</small></span>${svg(I.chev, 'chev')}
+    </button>
 
     <section class="aiset-card" aria-labelledby="ai-brain">
       <div class="aiset-head"><span class="aiset-tile mint">${svg(I.brain)}</span><h2 id="ai-brain">Brain</h2><span class="aiset-status" data-brain-status><i></i>Ready</span></div>
@@ -243,6 +249,8 @@ export function renderAiSettings(parent: HTMLElement, navigate: (screen: string)
 
   q<HTMLElement>('[data-back]').addEventListener('click', () => navigate('tools'));
   q<HTMLElement>('[data-ask]').addEventListener('click', () => navigate('ai-ask'));
+  q<HTMLElement>('[data-check]').addEventListener('click', () => navigate('ai-check'));
+  { const manual = ITEMS.filter(i => i.kind === 'manual'); const done = manual.filter(i => loadTicks().done[i.id]).length; q<HTMLElement>('[data-check-note]').textContent = done === 0 ? 'Go through it before the dog moves.' : `${done} of ${manual.length} tests ticked. Open to finish.`; }
   fillSummary(); refresh();
   const timer = setInterval(() => { if (!page.isConnected) { clearInterval(timer); return; } refresh(); }, 1000);
   parent.appendChild(page);
