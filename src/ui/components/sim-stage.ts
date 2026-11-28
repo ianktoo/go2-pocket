@@ -124,6 +124,34 @@ export class SimStage {
   clearTrail(): void { this.trailPts = []; this.prev = null; this.trail.geometry.setDrawRange(0, 0); }
   clearMarker(): void { this.marker.visible = false; }
 
+  private eyesEl: HTMLElement | null = null;
+  private eyesTimer: ReturnType<typeof setTimeout> | null = null;
+  get eyesOn(): boolean { return !!this.eyesEl; }
+
+  /** The dog's point of view: its head camera, shown as a small picture that refreshes a few times a second. */
+  setEyes(on: boolean): boolean {
+    const host = this.canvas.parentElement;
+    if (!on || !host) { this.eyesEl?.remove(); this.eyesEl = null; if (this.eyesTimer) { clearTimeout(this.eyesTimer); this.eyesTimer = null; } return false; }
+    if (this.eyesEl) return true;
+    const box = document.createElement('div');
+    box.style.cssText = 'position:absolute;right:max(14px,env(safe-area-inset-right));top:128px;z-index:6;width:200px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid var(--pocket-line);box-shadow:var(--pocket-shadow);background:#0c1518;pointer-events:none';
+    const img = document.createElement('img'); img.alt = "The dog's view"; img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+    const tag = document.createElement('span'); tag.textContent = 'DOG CAM';
+    tag.style.cssText = 'position:absolute;left:8px;top:6px;font:700 10px system-ui,sans-serif;letter-spacing:.08em;color:#fff;text-shadow:0 1px 2px #000a;display:flex;align-items:center;gap:5px';
+    const dot = document.createElement('i'); dot.style.cssText = 'width:6px;height:6px;border-radius:50%;background:#ff453a;display:inline-block'; tag.prepend(dot);
+    const shade = document.createElement('div'); shade.style.cssText = 'position:absolute;inset:0;box-shadow:inset 0 0 28px 6px #0008;pointer-events:none';
+    box.append(img, shade, tag); host.appendChild(box); this.eyesEl = box;
+    let url = '';
+    const pull = async (): Promise<void> => {
+      if (this.dead || !this.eyesEl) return;
+      const b = await this.o.port.eyes(480, 270);
+      if (b && this.eyesEl) { const next = URL.createObjectURL(b); img.src = next; if (url) URL.revokeObjectURL(url); url = next; }
+      if (this.eyesEl) this.eyesTimer = setTimeout(() => void pull(), 220);
+    };
+    void pull();
+    return true;
+  }
+
   setLidar(on: boolean): boolean {
     this.lidar.visible = on;
     if (on && !this.lidarTimer) {
@@ -263,6 +291,7 @@ export class SimStage {
   destroy(): void {
     this.dead = true; this.offGfx(); this.envTex?.dispose(); cancelAnimationFrame(this.raf); this.ro.disconnect();
     if (this.lidarTimer) clearInterval(this.lidarTimer);
+    this.setEyes(false);
     this.controls.dispose(); this.dog.destroy(); this.world?.dispose(); this.lidar.dispose(); this.renderer.dispose();
     this.canvas.remove();
   }

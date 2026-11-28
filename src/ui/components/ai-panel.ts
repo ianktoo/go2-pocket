@@ -25,6 +25,7 @@ import { simSession, DEFAULT_SIM_URL, type ControlTarget } from '../../ai/sim-se
 import { VoiceController, recognitionCtor, type VoiceState } from '../../ai/voice';
 import { createNativeRecognizer, nativeSpeech } from '../../ai/native-speech';
 import { SimView, type SimHost, type HostEvent } from './sim-view';
+import type { ShowController } from './show-mode-page';
 import { describeStep, validatePlan, type PlanStep, type ValidPlan } from '../../ai/skills';
 import { SPORT_CMD } from '../../protocol/topics';
 
@@ -73,6 +74,11 @@ export class AiPanel {
   private micBtn = document.createElement('button');
   private wakeBox = document.createElement('input');
   private simView: SimView | null = null;
+  /** Is the phone's microphone open for a spoken command (tap to talk or the wake word)? */
+  isListening(): boolean { return this.voice.state !== 'off'; }
+  /** Is the phone speaking Go's reply right now? */
+  isSpeaking(): boolean { return this.speaking; }
+
   /** Set by the app: open the safety checklist screen. */
   openChecklist: (() => void) | null = null;
   private checkChip = document.createElement('button');
@@ -406,9 +412,12 @@ export class AiPanel {
   }
 
   /** The floating STOP shows whenever a plan is running, on any screen. */
+  /** Show mode has its own big STOP, so the floating one is hidden there. */
+  hideFloatStop = false;
+
   private updateFloat(): void {
     const running = this.seq !== null;
-    this.floatStop.style.display = running ? 'block' : 'none';
+    this.floatStop.style.display = running && !this.hideFloatStop ? 'block' : 'none';
   }
 
   private clearPlan(): void { this.pending = null; this.planBox.innerHTML = ''; this.stepEls = []; this.planSteps = []; this.emit({ t: 'plan', steps: [], canRun: false }); }
@@ -433,6 +442,29 @@ export class AiPanel {
     this.history.push({ role: 'user', content: text }, { role: 'assistant', content: res.assistantNote });
     if (this.history.length > 16) this.history.splice(0, this.history.length - 16);
     this.handlePlan(res.plan, false, viaVoice && this.stationary);
+  }
+
+  /** What Show mode uses: one-tap routines, a STOP that always halts, the same checks as everything else. */
+  showController(): ShowController {
+    const h = this.host();
+    return {
+      routines: h.routines, routineBlocked: h.routineBlocked, desk: h.desk, setDesk: h.setDesk, mic: h.mic, subscribe: h.subscribe,
+      quick: id => this.quickRoutine(id),
+      stopAlways: reason => { this.stop(reason); try { const p = this.port(); p.drive(0, 0); p.stopMove(); } catch { /* ignore */ } },
+      micSupported: () => this.voice.supported,
+      runPending: h.runPending, cancelPlan: h.cancelPlan,
+    };
+  }
+
+  /** Run a routine straight away (the real dog's checklist question still applies in run()). */
+  private quickRoutine(id: string): void {
+    if (this.busy || this.seq?.running) return;
+    this.clearPlan();
+    const plan = planForRoutine(id, this.posture(), this.stationary);
+    if (!plan.ok) { this.log('sys', plan.errors.join(' ')); return; }
+    if (plan.say) { this.log('go', plan.say); this.speak(plan.say); }
+    this.pending = plan; this.renderPlan(plan, false);
+    void this.run();
   }
 
   private startRoutine(id: string): void {
@@ -500,7 +532,7 @@ export class AiPanel {
       if (!c.ready) {
         const choice = await confirmWithoutChecklist(c.pending);
         if (choice === 'open') { this.openChecklist?.(); return; }
-        if (choice === 'cancel') return;
+        if (choice === 'cancel') { this.clearPlan(); return; }
       }
     }
     if (!this.pending || this.seq?.running) return;

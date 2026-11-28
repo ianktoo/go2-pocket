@@ -61,6 +61,7 @@ export function renderTools(parent: HTMLElement, navigate: MobileNavigate, conne
   const sections = [
     { title: 'Everyday', rows: [
       ['control','control','Drive & actions','See through Go2’s camera and move around.'],
+      ['show','ai','Show mode','Big buttons for the check-in desk.'],
       ['ai','ai','AI companion','Ask in words, run show routines, try the simulator.'],
       ['mapping','mapping','Maps & navigation','Create maps and choose where to go.'],
       ['audio','audio','Sound & voice','Play sounds, record and talk.'],

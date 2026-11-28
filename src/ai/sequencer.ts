@@ -18,6 +18,10 @@ import type { RobotPort } from './robot-port';
 import { MOTION, SKILLS, turnTimeoutMs, walkTimeoutMs, type PlanStep, type ValidPlan } from './skills';
 
 export const SAFETY = {
+  /** Position older than this is not trusted to judge "is the dog moving". */
+  staleJudgeMs: 800,
+  /** Position older than this and a walk or turn is stopped: we can no longer see what the dog is doing. */
+  staleAbortMs: 2500,
   minBatteryPercent: 15,
   /** Radians (~34 degrees) of roll/pitch beyond which the dog is considered in trouble. */
   maxTilt: 0.6,
@@ -205,9 +209,11 @@ export class Sequencer {
         if (haveOdo) {
           const s = this.port.snapshot();
           if (s.x === undefined || s.y === undefined) throw new RunAbort('failed', 'Lost odometry while walking.');
+          const age = s.poseAgeMs ?? 0;
+          if (age > SAFETY.staleAbortMs) throw new RunAbort('failed', "Lost the dog's position (no updates). Stopped.");
           const d = Math.hypot(s.x - (s0.x as number), s.y - (s0.y as number));
           if (d >= meters - WALK_MARGIN_M) break;
-          if (elapsed > 2500 && d < 0.03) throw new RunAbort('failed', 'The dog is not moving (blocked, or not standing?).');
+          if (elapsed > 2500 && d < 0.03 && age <= SAFETY.staleJudgeMs) throw new RunAbort('failed', 'The dog is not moving (blocked, or not standing?).');
           if (elapsed > walkTimeoutMs(meters)) {
             throw new RunAbort('failed', `Walked ${d.toFixed(2)} m of ${meters.toFixed(1)} m before time ran out.`);
           }
@@ -243,12 +249,14 @@ export class Sequencer {
         if (haveYaw) {
           const s = this.port.snapshot();
           if (s.yaw === undefined) throw new RunAbort('failed', 'Lost heading while turning.');
+          const age = s.poseAgeMs ?? 0;
+          if (age > SAFETY.staleAbortMs) throw new RunAbort('failed', "Lost the dog's position (no updates). Stopped.");
           total += wrapAngle(s.yaw - prev);
           prev = s.yaw;
           const deg = (total * expectSign * 180) / Math.PI; // positive = turned the requested way
           if (deg >= degrees - margin) break;
           if (deg < -10) throw new RunAbort('failed', 'The dog is turning the wrong way; stopped.');
-          if (elapsed > 2500 && Math.abs(deg) < 2) throw new RunAbort('failed', 'The dog is not turning (blocked, or not standing?).');
+          if (elapsed > 2500 && Math.abs(deg) < 2 && age <= SAFETY.staleJudgeMs) throw new RunAbort('failed', 'The dog is not turning (blocked, or not standing?).');
           if (elapsed > turnTimeoutMs(degrees)) {
             throw new RunAbort('failed', `Turned ${Math.max(0, deg).toFixed(0)} of ${degrees} degrees before time ran out.`);
           }

@@ -503,8 +503,13 @@ export class AudioPlayer {
       });
     } catch (err) {
       log.ui.error('audio: record stop failed', err);
+      const why = err instanceof Error ? err.message : 'unknown error';
+      this.timerEl.textContent = `Not saved: ${why}`;
+      window.setTimeout(() => { if (!this.recording) this.timerEl.textContent = 'Click to record'; }, 6000);
+      return;
     }
-    this.timerEl.textContent = 'Click to record';
+    this.timerEl.textContent = 'Saved';
+    window.setTimeout(() => { if (!this.recording) this.timerEl.textContent = 'Click to record'; }, 2000);
     // Give the robot a moment to register the new file, then refresh.
     window.setTimeout(() => void this.loadList(), 800);
   }

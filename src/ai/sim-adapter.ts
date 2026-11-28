@@ -48,7 +48,7 @@ export function worldBounds(w: WorldData): number[] | null {
 
 export interface SimPort extends RobotPort {
   /** Ask the simulator's planner to explore `area` (x0,y0,x1,y1 metres) by itself; true if it started. */
-  automapStart(area?: number[], seconds?: number): Promise<boolean>;
+  automapStart(area?: number[], seconds?: number, res?: number): Promise<boolean>;
   automapStop(): void;
   automapMap(): Promise<MapData | null>;
   /** The scenery the simulator is using, or null if it cannot say. */
@@ -57,6 +57,8 @@ export interface SimPort extends RobotPort {
   loadWorld(name: string): Promise<boolean>;
   /** One LiDAR sweep, or null if unavailable. */
   lidar(rays?: number, range?: number): Promise<LidarScan | null>;
+  /** One picture from the dog's own head camera (what it sees), or null if unavailable. */
+  eyes(width?: number, height?: number): Promise<Blob | null>;
   /** Begin polling /pose. */
   start(): void;
   dispose(): void;
@@ -88,6 +90,7 @@ export function createSimPort(opts: SimOptions): SimPort {
   let y: number | undefined;
   let yaw: number | undefined;
   let lastOk = 0;
+  let lastPoseAt = 0;
   let posture: Posture = 'standing';
   let timer: ReturnType<typeof setInterval> | null = null;
   let polling = false;
@@ -103,7 +106,7 @@ export function createSimPort(opts: SimOptions): SimPort {
       const r = await doFetch(`${base}/pose`);
       if (r.ok) {
         const p = (await r.json()) as { x?: number; y?: number; yaw?: number };
-        if (typeof p.x === 'number' && typeof p.y === 'number') { x = p.x; y = p.y; }
+        if (typeof p.x === 'number' && typeof p.y === 'number') { x = p.x; y = p.y; lastPoseAt = Date.now(); }
         if (typeof p.yaw === 'number') yaw = p.yaw;
         lastOk = Date.now();
       }
@@ -115,9 +118,9 @@ export function createSimPort(opts: SimOptions): SimPort {
     start() { if (!timer) { void poll(); timer = setInterval(() => void poll(), opts.pollMs ?? 40); } },
     dispose() { if (timer) clearInterval(timer); timer = null; },
     reset() { posture = 'standing'; cmd('reset=1'); },
-    async automapStart(area, seconds = 150) {
+    async automapStart(area, seconds = 150, res = 0.05) {
       const a = area && area.length === 4 ? `&area=${area.map(v => v.toFixed(2)).join(',')}` : '';
-      try { const r = await doFetch(`${base}/automap/start?seconds=${seconds}&speed=0.3&range=4${a}`); return r.ok; } catch { return false; }
+      try { const r = await doFetch(`${base}/automap/start?seconds=${seconds}&speed=0.3&range=4&res=${res}${a}`); return r.ok; } catch { return false; }
     },
     automapStop() { void doFetch(`${base}/automap/stop`).catch(() => { /* the poll shows the result */ }); },
     async automapMap() {
@@ -132,14 +135,18 @@ export function createSimPort(opts: SimOptions): SimPort {
     async lidar(rays = 180, range = 6) {
       try { const r = await doFetch(`${base}/lidar?rays=${rays}&range=${range}`); return r.ok ? ((await r.json()) as LidarScan) : null; } catch { return null; }
     },
+    async eyes(width = 480, height = 270) {
+      try { const r = await doFetch(`${base}/camera?camera=head&width=${width}&height=${height}`); return r.ok ? await r.blob() : null; } catch { return null; }
+    },
     snapshot(): RobotSnapshot {
       return {
-        connected: Date.now() - lastOk < 2000,
+        connected: Date.now() - lastOk < 6000,      // tolerant: drawing the 3D room can stall the page for a few seconds on a slow device
         estopped: false,
         batteryPercent: 100,
         posture,
         x, y, yaw,
         tilt: 0,
+        poseAgeMs: lastPoseAt ? Date.now() - lastPoseAt : undefined,
       };
     },
     sport(apiId) {

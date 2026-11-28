@@ -22,6 +22,8 @@ export interface RobotSnapshot {
   yaw?: number;
   /** Largest of |roll| and |pitch| in radians. Undefined when unknown. */
   tilt?: number;
+  /** How old the position above is, in milliseconds. Undefined when the source cannot say. */
+  poseAgeMs?: number;
 }
 
 export interface RobotPort {

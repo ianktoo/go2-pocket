@@ -110,6 +110,7 @@ export function renderAiSettings(parent: HTMLElement, navigate: (screen: string)
     <div class="pocket-eyebrow">YOUR ROBOT, YOUR WORDS.</div>
     <h1>AI companion</h1>
     <p class="pocket-subtitle" style="margin-bottom:0">Say or type what you want. Go plans it, you check it, then it moves.</p>
+    <button class="aiset-ask" type="button" data-show>${svg(I.control)}<span>Show mode<small>Big buttons for the check-in desk.</small></span>${svg(I.go, 'go')}</button>
     <button class="aiset-ask" type="button" data-ask>${svg(I.brain)}<span>Ask Go something<small>Type, talk, or run a show routine.</small></span>${svg(I.go, 'go')}</button>
 
     <button class="aiset-card aiset-row" type="button" data-check style="width:100%;text-align:left;margin-top:16px;border-top:1px solid var(--pocket-line)">
@@ -248,6 +249,7 @@ export function renderAiSettings(parent: HTMLElement, navigate: (screen: string)
   page.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => { if (editor.hidden) buildEditor(); editor.hidden = !editor.hidden; if (!editor.hidden) editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }));
 
   q<HTMLElement>('[data-back]').addEventListener('click', () => navigate('tools'));
+  q<HTMLElement>('[data-show]').addEventListener('click', () => navigate('show'));
   q<HTMLElement>('[data-ask]').addEventListener('click', () => navigate('ai-ask'));
   q<HTMLElement>('[data-check]').addEventListener('click', () => navigate('ai-check'));
   { const manual = ITEMS.filter(i => i.kind === 'manual'); const done = manual.filter(i => loadTicks().done[i.id]).length; q<HTMLElement>('[data-check-note]').textContent = done === 0 ? 'Go through it before the dog moves.' : `${done} of ${manual.length} tests ticked. Open to finish.`; }

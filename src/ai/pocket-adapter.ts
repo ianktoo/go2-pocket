@@ -13,6 +13,8 @@ export interface PocketLiveState {
   position?: number[];
   /** LF_SPORT_MOD_STATE.imu_state.quaternion, [w, x, y, z] */
   quaternion?: number[];
+  /** When position/orientation last arrived from the robot (ms since 1970). */
+  poseAt?: number;
   /** Decoded Go2 sport state name (go2DecodeState), if known. */
   go2State?: string;
 }
@@ -63,6 +65,7 @@ export function createPocketPort(deps: PocketDeps): RobotPort {
         snap.x = s.position[0];
         snap.y = s.position[1];
       }
+      if (s.poseAt) snap.poseAgeMs = Date.now() - s.poseAt;
       if (isQuat(s.quaternion)) {
         snap.yaw = yawFromQuaternion(s.quaternion);
         snap.tilt = tiltFromQuaternion(s.quaternion);

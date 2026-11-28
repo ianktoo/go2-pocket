@@ -39,6 +39,7 @@ const {outputFiles} = await build({
       export * from './src/ai/sim-transport.ts';
       export * from './src/ai/safety-check.ts';
       export * from './src/ai/native-speech.ts';
+      export * from './src/ai/hud-model.ts';
       export * from './src/ai/llm/index.ts';
       export {redact} from './src/ui/redact.ts';
       export {SPORT_CMD} from './src/protocol/topics.ts';
@@ -66,7 +67,7 @@ const {
   footForward, footInverse, footTarget, legJoints, FOOT_X0, FOOT_Z0, DUTY, LEG_Y,
   nativeRoute, isSimHost, resolveSim, worldBounds,
   ITEMS, autoStatus, loadTicks, setTick, resetTicks, summarize, TICK_LIFETIME_MS, MIN_BATTERY,
-  createNativeRecognizer,
+  createNativeRecognizer, buildHud, summarizeHud, BATTERY_WARN,
 } = m;
 
 let passed = 0;
@@ -218,6 +219,7 @@ function makeWorld(o = {}) {
     snapshot: () => ({
       connected: w.connected, estopped: w.estopped, batteryPercent: w.battery, posture: w.posture, tilt: w.tilt,
       ...(w.odo ? {x: w.x, y: w.y, yaw: w.yaw} : {}),
+      ...(w.poseAge !== undefined ? {poseAgeMs: w.poseAge} : {}),
     }),
     sport: (id) => { w.calls.push(['sport', id, w.t]); if (o.sportThrows) throw new Error('boom'); },
     drive: (f, t) => { w.calls.push(['drive', f, t, w.t]); w.f = f; w.turn = t; },
@@ -927,6 +929,70 @@ await t('native speech through VoiceController: Talk delivers the phrase; a spok
   const pl2 = fakeSpeechPlugin(); const v2 = new VoiceController({onCommand: c => ev.push(['cmd2', c]), onStop: () => ev.push(['stop2']), onState: () => {}, onError: () => {}, isSpeaking: () => false}, createNativeRecognizer(pl2));
   v2.listenOnce(); await tick(); pl2.handlers.partialResults({matches: ['stop']}); await tick();
   assert.deepEqual(ev.filter(e => e[0] === 'stop2'), [['stop2']], 'stop fires on the partial, before listening ends'); assert.ok(!ev.some(e => e[0] === 'cmd2'));
+});
+
+// ───────────────────────── stale position ─────────────────────────
+await t('stale position: a walk is not judged "not moving" from old data, and is stopped when updates stop', async () => {
+  const fresh = makeWorld({blocked: true}); fresh.poseAge = 100;
+  const r0 = await new Sequencer(fresh.port, fresh.env).run(plan([{skill: 'walk', meters: 1}]));
+  assert.match(r0.reason, /not moving/, 'fresh data still catches a blocked dog');
+  const old = makeWorld({blocked: true}); old.poseAge = 1200;
+  const r1 = await new Sequencer(old.port, old.env).run(plan([{skill: 'walk', meters: 1}]));
+  assert.equal(r1.status, 'failed'); assert.doesNotMatch(r1.reason, /not moving/, 'old data is not trusted to say the dog is stuck'); assert.match(r1.reason, /time ran out/);
+  const lost = makeWorld(); lost.poseAge = SAFETY.staleAbortMs + 500;
+  const r2 = await new Sequencer(lost.port, lost.env).run(plan([{skill: 'walk', meters: 1}, {skill: 'sit'}]));
+  assert.equal(r2.status, 'failed'); assert.match(r2.reason, /Lost the dog's position/); assert.deepEqual(sportIds(lost), [], 'later steps never run');
+  assert.deepEqual(lastDrive(lost).slice(1, 3), [0, 0], 'and it is told to stop'); assert.ok(lost.t < 1000, 'quickly');
+});
+await t('stale position: the same for turns', async () => {
+  const lost = makeWorld(); lost.poseAge = SAFETY.staleAbortMs + 500;
+  const r = await new Sequencer(lost.port, lost.env).run(plan([{skill: 'turn', degrees: 90, direction: 'left'}]));
+  assert.equal(r.status, 'failed'); assert.match(r.reason, /Lost the dog's position/);
+  const old = makeWorld({blocked: true}); old.poseAge = 1200;
+  const r2 = await new Sequencer(old.port, old.env).run(plan([{skill: 'turn', degrees: 90, direction: 'left'}]));
+  assert.doesNotMatch(r2.reason, /not turning/);
+});
+await t('stale position: the adapters report how old the position is', async () => {
+  const st = {batteryPercent: 50, position: [1, 2, 0], quaternion: [1, 0, 0, 0], poseAt: Date.now() - 1234};
+  const port = createPocketPort({isConnected: () => true, isEstopped: () => false, sendSport() {}, setStick() {}, sendStopMove() {}, state: () => st});
+  const age = port.snapshot().poseAgeMs; assert.ok(age >= 1200 && age < 2500, String(age));
+  assert.equal(createPocketPort({isConnected: () => true, isEstopped: () => false, sendSport() {}, setStick() {}, sendStopMove() {}, state: () => ({batteryPercent: 1})}).snapshot().poseAgeMs, undefined);
+  const simp = createSimPort({baseUrl: '/sim', fetchImpl: async () => new Response('{}', {status: 200}), pollMs: 1000}); assert.equal(simp.snapshot().poseAgeMs, undefined, 'no position yet'); simp.dispose();
+});
+
+// ───────────────────────── status HUD ─────────────────────────
+const hud = o => ({mode: 'robot', connected: true, battery: 80, estopped: false, lamp: 3, led: {color: 'green', blink: false}, volume: 6, lidar: true, avoid: true, desk: true, speak: true, listening: false, checklistReady: true,
+  mic: 'off', sound: {active: false, level: null, source: null}, ...o});
+const byId = items => Object.fromEntries(items.map(i => [i.id, i]));
+await t('HUD: the Go2 Pro robot shows battery, lamp, LED colour, volume, lidar, obstacle avoidance, mic and sound', () => {
+  const h = byId(buildHud(hud({})));
+  for (const id of ['mode', 'battery', 'lamp', 'led', 'volume', 'lidar', 'avoid', 'mic', 'wave', 'desk', 'voice', 'check']) assert.ok(h[id], id);
+  assert.equal(h.battery.value, '80%'); assert.equal(h.led.swatch, '#30d158'); assert.equal(h.led.value, 'green'); assert.equal(h.volume.value, '6'); assert.equal(h.lamp.value, '3');
+  assert.equal(h.lidar.state, 'on'); assert.equal(h.avoid.state, 'on'); assert.equal(h.mic.state, 'off'); assert.equal(h.wave.state, 'off');
+  assert.equal(summarizeHud(Object.values(h)), 'Everything looks fine.');
+});
+await t('HUD: warnings and off states', () => {
+  const h = byId(buildHud(hud({battery: BATTERY_WARN - 1, estopped: true, desk: false, lidar: false, avoid: false, volume: 0, lamp: 0, led: 'off', connected: false, checklistReady: false})));
+  assert.equal(h.battery.state, 'warn'); assert.ok(h.estop && h.estop.state === 'warn'); assert.equal(h.desk.state, 'warn'); assert.equal(h.mode.state, 'warn'); assert.equal(h.check.state, 'warn');
+  assert.equal(h.lidar.state, 'off'); assert.equal(h.avoid.state, 'off'); assert.equal(h.volume.state, 'off'); assert.match(h.volume.detail, /muted/); assert.equal(h.lamp.state, 'off'); assert.equal(h.led.state, 'off');
+  const text = summarizeHud(Object.values(h)); assert.match(text, /battery/i); assert.match(text, /emergency stop/i); assert.match(text, /Desk mode is off/);
+});
+await t('HUD: unknown values are shown as unknown, never guessed', () => {
+  const h = byId(buildHud(hud({battery: null, lamp: null, led: null, volume: null, lidar: null, avoid: null, checklistReady: null})));
+  for (const id of ['battery', 'lamp', 'led', 'volume', 'lidar', 'avoid']) assert.equal(h[id].state, 'unknown', id);
+  assert.ok(!h.check, 'no checklist item when it cannot be known');
+});
+await t('HUD: the simulator hides robot-only hardware and labels the lidar view', () => {
+  const h = byId(buildHud(hud({mode: 'sim', battery: null, lamp: null, led: null, volume: null, avoid: null, lidar: true, checklistReady: null})));
+  for (const id of ['battery', 'lamp', 'led', 'volume', 'avoid', 'check']) assert.ok(!h[id], `${id} is not shown for the simulator`);
+  assert.equal(h.mode.value, 'SIM'); assert.equal(h.lidar.label, 'Lidar view'); assert.ok(h.mic && h.wave);
+});
+await t('HUD: microphone and speaker activity', () => {
+  const a = byId(buildHud(hud({mic: 'listening'}))); assert.equal(a.mic.state, 'on'); assert.equal(a.mic.value, 'LISTENING'); assert.match(a.mic.detail, /listening for a command/);
+  assert.equal(byId(buildHud(hud({mic: 'ptt'}))).mic.value, 'TALKING'); const dog = byId(buildHud(hud({mic: 'dog'}))); assert.equal(dog.mic.value, 'DOG MIC'); assert.match(dog.mic.label, /Dog/);
+  const phone = byId(buildHud(hud({sound: {active: true, level: null, source: 'phone'}}))); assert.equal(phone.wave.state, 'on'); assert.match(phone.wave.detail, /on this phone/);
+  const robot = byId(buildHud(hud({sound: {active: true, level: 0.4, source: 'dog'}}))); assert.match(robot.wave.detail, /dog's speaker/);
+  assert.equal(byId(buildHud(hud({listening: true}))).voice.value, 'LISTENING');
 });
 
 // ───────────────────────── report ─────────────────────────

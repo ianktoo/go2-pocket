@@ -4,6 +4,9 @@ import type { PocketDeps } from '../ai/pocket-adapter';
 import { simSession } from '../ai/sim-session';
 import { SimStage } from './components/sim-stage';
 import { SimMapper } from './components/sim-minimap';
+import { StatusHud } from './components/status-hud';
+import { LevelMeter } from './audio-level';
+import type { HudData } from '../ai/hud-model';
 import { showSimSetup, startSim, waitForSim } from './components/sim-setup';
 import { prepareRobotNetwork, releaseRobotNetwork, wifiSettings } from '../mobile/native-device';
 import type { ConnectionMode, ConnectionCallbacks, ConnectionConfig, ConnectionState, DataChannelMessage } from '../types';
@@ -49,7 +52,7 @@ import type { WebRTCConnection } from '../connection/webrtc';
 import type { Scene3D } from './scene/scene';
 
 
-type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'ai-check' | 'sim-map' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
+type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'ai-check' | 'show' | 'sim-map' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
 
 /** Translate raw connector errors into user-facing messages. The G1
  *  RockChip accepts a single WebRTC client at a time — 429 on con_ing
@@ -115,51 +118,178 @@ export class App {
     st.textContent = `
 .drive-sim-stage{position:absolute;inset:0;z-index:0}
 .control-screen.sim-on .video-bg-fullscreen,.control-screen.sim-on .noise-bg-fullscreen,.control-screen.sim-on #three-canvas,.control-screen.sim-on .pip-camera{display:none!important}
-.pocket-sim-bar{position:absolute;left:50%;transform:translateX(-50%);top:74px;z-index:6;display:flex;flex-direction:row;gap:8px;align-items:center;pointer-events:auto}
-.pocket-sim-bar button{min-height:46px;min-width:76px;padding:8px 14px;border-radius:14px;border:1px solid var(--pocket-line);background:var(--pocket-surface);color:var(--pocket-ink);font:650 15px inherit;box-shadow:var(--pocket-shadow);cursor:pointer}
-.pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent);border-color:var(--pocket-accent)}
-.pocket-sim-bar .sim-extra{display:none;flex-direction:row;gap:8px}
-.control-screen.sim-on .pocket-sim-bar .sim-extra{display:flex}
-.pocket-sim-info{position:absolute;left:50%;transform:translateX(-50%);top:128px;z-index:6;font-size:12px;color:var(--pocket-muted);background:var(--pocket-surface);border:1px solid var(--pocket-line);border-radius:10px;padding:3px 10px;pointer-events:none;display:none}
+.pocket-sim-bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(100px,calc(env(safe-area-inset-bottom,0px) + 100px));z-index:6;display:flex;flex-wrap:nowrap;gap:4px;align-items:center;padding:4px;border-radius:18px;width:max-content;max-width:calc(100% - 370px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;touch-action:pan-x;background:color-mix(in srgb,var(--pocket-surface) 80%,transparent);border:1px solid var(--pocket-line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);pointer-events:auto;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%)}
+.pocket-sim-bar::-webkit-scrollbar{display:none}
+.pocket-sim-bar button{flex:0 0 auto;scroll-snap-align:center;min-height:40px;min-width:0;padding:6px 14px;border-radius:13px;border:1px solid transparent;background:transparent;color:var(--pocket-ink);font:650 14px inherit;font-family:inherit;box-shadow:none;cursor:pointer;white-space:nowrap}
+.pocket-sim-bar button.on{background:var(--pocket-accent);color:var(--pocket-on-accent)}
+.pocket-sim-bar .sim-only{display:none}
+.control-screen.sim-on .pocket-sim-bar .sim-only{display:inline-flex;align-items:center}
+.pocket-sim-bar .sep{flex:0 0 1px;align-self:stretch;margin:6px 2px;background:var(--pocket-line)}
+.pocket-voice-hud{position:absolute;left:50%;transform:translateX(-50%);bottom:max(152px,calc(env(safe-area-inset-bottom,0px) + 152px));z-index:7;width:min(560px,calc(100% - 370px));border-radius:18px;padding:10px 14px;background:color-mix(in srgb,var(--pocket-surface) 90%,transparent);border:1px solid var(--pocket-line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:var(--pocket-ink);font-size:14px;line-height:1.35;pointer-events:auto;box-shadow:var(--pocket-shadow)}
+.pocket-voice-hud .vh-you{color:var(--pocket-muted);font-size:13px}
+.pocket-voice-hud .vh-go{font-weight:650;font-size:16px}
+.pocket-voice-hud .vh-steps{margin-top:4px;color:var(--pocket-muted);font-size:13px}
+.pocket-voice-hud .vh-row{display:flex;gap:8px;margin-top:8px}
+.pocket-voice-hud button{min-height:38px;padding:6px 14px;border-radius:12px;border:1px solid var(--pocket-line);background:var(--pocket-soft);color:var(--pocket-ink);font:650 14px inherit;font-family:inherit;cursor:pointer}
+.pocket-voice-hud button.go{background:var(--pocket-accent);color:var(--pocket-on-accent);border-color:var(--pocket-accent)}
+.pocket-voice-hud .vh-x{position:absolute;right:6px;top:4px;min-height:30px;padding:2px 9px;border:0;background:transparent;color:var(--pocket-muted)}
+.pocket-sim-info{position:absolute;right:max(14px,env(safe-area-inset-right));top:76px;z-index:6;font-size:11px;color:var(--pocket-muted);background:color-mix(in srgb,var(--pocket-surface) 70%,transparent);border-radius:9px;padding:2px 8px;pointer-events:none;display:none}
 .control-screen.sim-on .pocket-sim-info{display:block}
 `;
     document.head.appendChild(st);
   }
 
-  /** The Sim toggle (and, while on, Lidar / View buttons). */
+  /** The Drive screen's strip: Sim, Talk, Speak, and (with Sim on) Lidar / camera / map / scene / reset. Scrolls sideways. */
   private buildSimBar(): void {
     if (!this.controlUi) return;
     this.ensureSimStyle();
-    const bar = document.createElement('div'); bar.className = 'pocket-sim-bar';
-    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'sim-toggle'; toggle.textContent = 'Sim';
-    toggle.setAttribute('aria-label', 'Drive the simulator instead of the robot');
-    toggle.addEventListener('click', () => { if (simSession.active) simSession.set('real'); else void startSim(); });
-    const extra = document.createElement('div'); extra.className = 'sim-extra';
-    const lidar = document.createElement('button'); lidar.type = 'button'; lidar.textContent = 'Lidar';
-    lidar.addEventListener('click', () => { lidar.classList.toggle('on', !!this.simStage?.setLidar(!this.simStage.lidarOn)); });
-    const view = document.createElement('button'); view.type = 'button'; view.textContent = 'View: Chase';
-    view.addEventListener('click', () => { const m = this.simStage?.cycleCam(); if (m) view.textContent = `View: ${m[0].toUpperCase()}${m.slice(1)}`; });
-    const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Reset';
-    reset.addEventListener('click', () => { simSession.port().reset(); this.simStage?.clearTrail(); });
-    const mapBtn = document.createElement('button'); mapBtn.type = 'button'; mapBtn.textContent = 'Auto-map'; mapBtn.className = 'sim-map-btn';
-    mapBtn.addEventListener('click', () => {
+    const bar = document.createElement('div'); bar.className = 'pocket-sim-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Simulator and voice controls');
+    bar.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    const mk = (label: string, cls: string, onClick: () => void, aria?: string): HTMLButtonElement => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = label; if (aria) b.setAttribute('aria-label', aria);
+      b.addEventListener('click', onClick); return b;
+    };
+    const sim = (cls: string, label: string, fn: () => void, aria?: string): HTMLButtonElement => { const b = mk(label, `${cls} sim-only`, fn, aria); return b; };
+
+    const toggle = mk('Sim', 'sim-toggle', () => { if (simSession.active) simSession.set('real'); else void startSim(); }, 'Drive the simulator instead of the robot');
+    const talk = mk('Talk', 'voice-talk', () => { void this.loadAi().then(ai => { this.hookVoiceHud(ai); ai.showController().mic(); }); }, 'Tap to speak a command');
+    const speakOn = (): boolean => localStorage.getItem('go2_ai_speak_v1') !== '0';
+    const speak = mk('', 'voice-speak', () => {
+      localStorage.setItem('go2_ai_speak_v1', speakOn() ? '0' : '1'); paintSpeak();
+      if (!speakOn()) { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } }
+    }, 'Go speaks its replies out loud on this phone');
+    const paintSpeak = (): void => { speak.textContent = speakOn() ? 'Speak: on' : 'Speak: off'; speak.classList.toggle('on', speakOn()); };
+    paintSpeak();
+    const sep = document.createElement('span'); sep.className = 'sep sim-only';
+    const lidar = sim('sim-lidar', 'Lidar', () => { lidar.classList.toggle('on', !!this.simStage?.setLidar(!this.simStage.lidarOn)); });
+    const eyes = sim('sim-eyes', 'Eyes', () => { eyes.classList.toggle('on', !!this.simStage?.setEyes(!this.simStage.eyesOn)); }, "See through the dog's own camera");
+    const view = sim('sim-view', 'Chase', () => { const m = this.simStage?.cycleCam(); if (m) view.textContent = `${m[0].toUpperCase()}${m.slice(1)}`; }, 'Camera view');
+    const mapBtn = sim('sim-map-btn', 'Map', () => {
       if (this.simMapper) { this.simMapper.destroy(); this.simMapper = null; mapBtn.classList.remove('on'); return; }
       const m = new SimMapper(simSession.port(), () => mapBtn.classList.remove('on'));
       this.simMapper = m; this.controlUi?.appendChild(m.el); mapBtn.classList.add('on');
       void m.start(this.simStage?.bounds ?? [-3.5, -3, 5.5, 3.5]).then(ok => { if (!ok) mapBtn.classList.remove('on'); });
-    });
-    const sceneBtn = document.createElement('button'); sceneBtn.type = 'button'; sceneBtn.textContent = 'Scene'; sceneBtn.className = 'sim-scene-btn';
-    sceneBtn.addEventListener('click', () => {
+    }, 'Auto-map the room');
+    const sceneBtn = sim('sim-scene-btn', 'Scene', () => {
       void import('./components/sim-world-picker').then(m => m.pickWorld(simSession.port())).then(name => {
         if (!name) return;
         if (this.simMapper) { this.simMapper.destroy(); this.simMapper = null; mapBtn.classList.remove('on'); }
         void this.simStage?.reloadWorld();
       });
-    });
-    extra.append(lidar, view, mapBtn, sceneBtn, reset); bar.append(toggle, extra);
+    }, 'Change scene');
+    const reset = sim('sim-reset', 'Reset', () => { simSession.port().reset(); this.simStage?.clearTrail(); });
+    bar.append(toggle, talk, speak, sep, lidar, eyes, view, mapBtn, sceneBtn, reset);
     const info = document.createElement('div'); info.className = 'pocket-sim-info'; info.id = 'pocket-sim-info';
     this.controlUi.append(bar, info); this.simBar = bar;
     if (!this.simHooked) { this.simHooked = true; simSession.onChange(() => this.applySimMode()); }
+  }
+
+  // ── Status HUD: tiny icons across the top of the Drive view ──
+  private hud: StatusHud | null = null;
+  private lastLed: { color: string; blink: boolean } | 'off' | null = null;
+  private hudSeen = { volume: false, lamp: false, avoid: false };
+  private hudChecklist: ((b: { usingSim: boolean; connected: boolean; dogBattery: number; estopped: boolean }) => { ready: boolean }) | null = null;
+
+  private hudData(): HudData {
+    const sim = simSession.active;
+    const connected = sim ? simSession.port().snapshot().connected : !preview && !!this.dataHandler && !!this.webrtc;
+    const battery = this.robotState.batteryPercent > 0 ? this.robotState.batteryPercent : null;
+    return {
+      mode: sim ? 'sim' : 'robot', connected, battery: sim ? null : battery, estopped: this.emergencyStopped,
+      lamp: !sim && this.hudSeen.lamp ? this.settingsState.brightness : null,
+      led: sim ? null : this.lastLed,
+      volume: !sim && this.hudSeen.volume ? this.settingsState.volume : null,
+      lidar: sim ? !!this.simStage?.lidarOn : connected ? this.settingsState.lidarOn : null,
+      avoid: !sim && this.hudSeen.avoid ? this.settingsState.radarOn : null,
+      desk: localStorage.getItem('go2_ai_desk_v1') !== '0',
+      speak: localStorage.getItem('go2_ai_speak_v1') !== '0',
+      listening: !!this.ai?.isListening(),
+      mic: this.ai?.isListening() ? 'listening' : this.pttActive ? 'ptt' : this.audioMonitorActive ? 'dog' : 'off',
+      sound: this.soundNow(),
+      checklistReady: sim ? null : this.hudChecklist?.({ usingSim: false, connected, dogBattery: this.robotState.batteryPercent, estopped: this.emergencyStopped })?.ready ?? null,
+    };
+  }
+
+  private audioPlaying = false;
+  private levelMeter: LevelMeter | null = null;
+  private levelStream: MediaStream | null = null;
+
+  /** What is coming out of a speaker right now, with a measured level when the dog's own audio is playing. */
+  private soundNow(): HudData['sound'] {
+    if (this.audioMonitorActive && this.audioEl?.srcObject) {
+      const stream = this.audioEl.srcObject as MediaStream;
+      if (this.levelStream !== stream) { this.levelMeter?.destroy(); this.levelMeter = new LevelMeter(stream); this.levelStream = stream; }
+      const level = this.levelMeter?.read() ?? 0;
+      return { active: level > 0.02, level, source: 'dog' };
+    }
+    if (this.audioPlaying) return { active: true, level: null, source: 'dog' };
+    if (this.ai?.isSpeaking()) return { active: true, level: null, source: 'phone' };
+    return { active: false, level: null, source: null };
+  }
+
+  private buildHud(): void {
+    if (!this.controlUi) return;
+    this.hud?.destroy();
+    void import('./components/ai-safety-page').then(m => { this.hudChecklist = b => m.checklistState(b); });
+    this.hud = new StatusHud(this.controlUi, () => this.hudData());
+  }
+
+  // ── Voice on the Drive screen: a small card with what you said, Go's reply, and the plan ──
+  private voiceHud: HTMLElement | null = null;
+  private voiceUnsub: (() => void) | null = null;
+  private voiceHudTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private hookVoiceHud(ai: import('./components/ai-panel').AiPanel): void {
+    if (this.voiceUnsub || !this.controlUi) return;
+    ai.hideFloatStop = true;      // the Drive screen has its own stop controls
+    const hud = document.createElement('div'); hud.className = 'pocket-voice-hud'; hud.hidden = true; hud.setAttribute('role', 'status');
+    hud.innerHTML = '<button type="button" class="vh-x" aria-label="Close">×</button><div class="vh-you"></div><div class="vh-go"></div><div class="vh-steps"></div><div class="vh-row" hidden><button type="button" class="go" data-run>Run</button><button type="button" data-cancel>Cancel</button></div>';
+    this.controlUi.appendChild(hud); this.voiceHud = hud;
+    const q = (sel: string): HTMLElement => hud.querySelector(sel) as HTMLElement;
+    const ctl = ai.showController();
+    const show = (keep = false): void => { hud.hidden = false; if (this.voiceHudTimer) clearTimeout(this.voiceHudTimer); if (!keep) this.voiceHudTimer = setTimeout(() => { hud.hidden = true; }, 7000); };
+    q('.vh-x').addEventListener('click', () => { hud.hidden = true; });
+    q('[data-run]').addEventListener('click', () => ctl.runPending());
+    q('[data-cancel]').addEventListener('click', () => { ctl.cancelPlan(); hud.hidden = true; });
+    const talk = this.simBar?.querySelector<HTMLElement>('.voice-talk');
+    this.voiceUnsub = ctl.subscribe(e => {
+      switch (e.t) {
+        case 'voice': if (talk) { talk.textContent = e.state === 'once' ? 'Listening…' : e.state === 'armed' ? 'Go ahead…' : 'Talk'; talk.classList.toggle('on', e.state === 'once' || e.state === 'armed'); } break;
+        case 'log':
+          if (e.kind === 'you') { q('.vh-you').textContent = `You: ${e.text}`; q('.vh-go').textContent = ''; q('.vh-steps').textContent = 'Thinking…'; show(); }
+          else if (e.kind === 'go') { q('.vh-go').textContent = e.text; show(); }
+          else if (e.text && !/^Type a request/.test(e.text)) { q('.vh-steps').textContent = e.text; show(); }
+          break;
+        case 'plan': {
+          const run = hud.querySelector<HTMLElement>('.vh-row')!; run.hidden = !e.canRun || e.steps.length === 0;
+          const i = e.steps.findIndex(st => st.status === 'running');
+          q('.vh-steps').textContent = e.steps.length ? (i >= 0 ? `Step ${i + 1} of ${e.steps.length}: ${e.steps[i].text}` : e.steps.map(st => st.text).join(' → ')) : '';
+          if (e.steps.length) show(e.canRun);
+          break;
+        }
+        case 'busy': break;
+        case 'desk': break;
+      }
+    });
+  }
+
+  private teardownVoiceHud(): void {
+    this.voiceUnsub?.(); this.voiceUnsub = null; this.voiceHud?.remove(); this.voiceHud = null;
+    if (this.voiceHudTimer) { clearTimeout(this.voiceHudTimer); this.voiceHudTimer = null; }
+    if (this.ai) this.ai.hideFloatStop = false;
+  }
+
+  /** The AI controller, created on first use (shared by the Ask screen, Show mode and Drive). */
+  private async loadAi(): Promise<import('./components/ai-panel').AiPanel> {
+    if (!this.ai) {
+      const [{ AiPanel }, { createPocketPort }] = await Promise.all([import('./components/ai-panel'), import('../ai/pocket-adapter')]);
+      if (!this.ai) {
+        this.ai = new AiPanel(createPocketPort(this.aiPortDeps()));
+        this.aiInterrupt = reason => this.ai?.interrupt(reason);
+        this.ai.openChecklist = () => this.mobileNavigate('ai-check');
+      }
+    }
+    return this.ai;
   }
 
   /** Show the simulator's world as the Drive screen's main view when the Simulator is selected. */
@@ -198,6 +328,31 @@ export class App {
     }).catch(error => console.error('Simulator map failed to load', error));
   }
 
+  /** Show mode: big buttons for the check-in desk. */
+  private showPage: { destroy(): void } | null = null;
+  private showShowScreen(): void {
+    this.currentScreen = 'show';
+    this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
+    this.btStatusIcon?.setVisible(false); this.themeToggle?.setVisible(false);
+    void (async () => {
+      try {
+        await this.loadAi();
+        const [{ renderShowMode }, { checklistState }] = await Promise.all([import('./components/show-mode-page'), import('./components/ai-safety-page')]);
+        if (this.currentScreen !== 'show' || !this.ai) return;
+        const ai = this.ai; ai.hideFloatStop = true;
+        const base = () => ({ usingSim: simSession.active, connected: simSession.active ? simSession.port().snapshot().connected : !preview && !!this.dataHandler && !!this.webrtc,
+          dogBattery: this.robotState.batteryPercent, estopped: this.emergencyStopped });
+        this.showPage = renderShowMode(this.root, {
+          controller: ai.showController(),
+          status: () => { const b = base(); return { usingSim: b.usingSim, connected: b.connected, battery: b.dogBattery, estopped: b.estopped }; },
+          checklist: () => { const c = checklistState(base()); return { ready: c.ready, done: c.done, total: c.total }; },
+          openChecklist: () => this.mobileNavigate('ai-check'),
+          exit: () => this.mobileNavigate('ai'),
+        });
+      } catch (error) { console.error('Show mode failed to load', error); }
+    })();
+  }
+
   /** The safety checklist: automatic checks plus things you tick after doing them. */
   private showAiCheckScreen(): void {
     this.currentScreen = 'ai-check';
@@ -232,13 +387,8 @@ export class App {
     this.root.appendChild(page);
     void (async () => {
       try {
-        if (!this.ai) {
-          const [{ AiPanel }, { createPocketPort }] = await Promise.all([import('./components/ai-panel'), import('../ai/pocket-adapter')]);
-          this.ai = new AiPanel(createPocketPort(this.aiPortDeps()));
-          this.aiInterrupt = reason => this.ai?.interrupt(reason);
-          this.ai.openChecklist = () => this.mobileNavigate('ai-check');
-        }
-        if (this.currentScreen === 'ai-ask') this.ai.mount(page);
+        await this.loadAi();
+        if (this.currentScreen === 'ai-ask' && this.ai) this.ai.mount(page);
       } catch (error) {
         console.error('AI companion failed to load', error);
         const msg = document.createElement('p'); msg.textContent = 'The AI companion could not load. Please reopen the app.'; page.appendChild(msg);
@@ -246,7 +396,7 @@ export class App {
     })();
   }
   /** Latest odometry/orientation/posture for the AI layer (from LF_SPORT_MOD_STATE). */
-  private aiLive: { position?: number[]; quaternion?: number[]; go2State?: string } = {};
+  private aiLive: { position?: number[]; quaternion?: number[]; go2State?: string; at?: number } = {};
 
   /** Callbacks the AI layer uses to drive the real dog through this app's existing request path. */
   aiPortDeps(): PocketDeps {
@@ -271,6 +421,7 @@ export class App {
         batteryPercent: this.robotState.batteryPercent,
         position: this.aiLive.position,
         quaternion: this.aiLive.quaternion,
+        poseAt: this.aiLive.at,
         go2State: this.aiLive.go2State,
       }),
     };
@@ -294,12 +445,13 @@ export class App {
     if (target === 'disconnect') { this.disconnect(); return; }
     const screen = this.currentScreen;
     if (screen === 'ai-ask' && target !== 'ai-ask') this.ai?.unmount();
+    if (screen === 'show' && target !== 'show') { this.showPage?.destroy(); this.showPage = null; if (this.ai) { this.ai.hideFloatStop = false; this.ai.showController().stopAlways('Left show mode'); } }
     if (screen === 'sim-map') { this.simMapPage?.destroy(); this.simMapPage = null; }
     if (!['landing','hub','connection'].includes(screen)) this.goToHub();
     if (screen === 'connection') { this.connectionPanel?.destroy(); this.connectionPanel = null; }
     this.connectionTab = target === 'control' || target === 'mapping' ? target
       : target === 'home' || target === 'connection' ? 'home' : 'tools';
-    if (!this.webrtc && !preview && !(simSession.active && (target === 'control' || target === 'mapping')) && !['home','tools','bt','account','app-settings','connection','ai','ai-ask','ai-check'].includes(target)) { this.showConnectionScreen(); return; }
+    if (!this.webrtc && !preview && !(simSession.active && (target === 'control' || target === 'mapping')) && !['home','tools','bt','account','app-settings','connection','ai','ai-ask','ai-check','show'].includes(target)) { this.showConnectionScreen(); return; }
     switch (target) {
       case 'home': this.webrtc ? this.showHubScreen() : this.showLandingScreen(); break;
       case 'connection': this.showConnectionScreen(); break;
@@ -315,6 +467,7 @@ export class App {
       case 'ai': this.showAiSettingsScreen(); break;
       case 'ai-ask': this.showAiAskScreen(); break;
       case 'ai-check': this.showAiCheckScreen(); break;
+      case 'show': this.showShowScreen(); break;
       default:
         this.currentScreen = 'tools'; this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
         renderTools(this.root, target => this.mobileNavigate(target), !!this.webrtc);
@@ -607,6 +760,8 @@ export class App {
   }
 
   private showControlUi(): void {
+    this.hud?.destroy(); this.hud = null;
+    this.teardownVoiceHud();
     this.destroySimStage();
     this.driveViewport?.destroy(); this.driveViewport = null;
     this.clearMainVideo();
@@ -793,7 +948,7 @@ export class App {
 
     this.controlUi.appendChild(opWrapper);
 
-    this.buildSimBar(); this.applySimMode();
+    this.buildSimBar(); this.applySimMode(); this.buildHud();
     this.startJoystickLoop();
     this.driveViewport = new DriveViewport(this.root, {
       mode: () => this.viewMode,
@@ -1046,6 +1201,8 @@ export class App {
 
   private goToHub(): void {
     this.mobileSuspend();
+    this.hud?.destroy(); this.hud = null;
+    this.teardownVoiceHud();
     this.destroySimStage();
     this.driveViewport?.destroy(); this.driveViewport = null;
     // Clean up control UI resources without disconnecting
@@ -1869,7 +2026,7 @@ export class App {
     // would still see all gestures greyed.
     const currentMode = d.mode ?? d.fsm_id;
 
-    this.aiLive.position = d.position;
+    this.aiLive.position = d.position; this.aiLive.at = Date.now();
     this.aiLive.quaternion = d.imu_state?.quaternion;
     this.aiLive.go2State = isG1Family(cloudApi.connectFamily) ? undefined : go2DecodeState(
       { mode: d.mode, gait_type: d.gait_type, error_code: d.error_code },
@@ -1930,10 +2087,12 @@ export class App {
     try {
       const parsed = JSON.parse(d.data) as { volume?: number; brightness?: number };
       if (apiId === 1004 && parsed.volume !== undefined) {
+        this.hudSeen.volume = true;
         this.settingsState.volume = parsed.volume;
         this.settingsPage?.setState({ volume: parsed.volume });
         this.settingsDrawer?.setState({ volume: parsed.volume });
       } else if (apiId === 1006 && parsed.brightness !== undefined) {
+        this.hudSeen.lamp = true;
         this.settingsState.brightness = parsed.brightness;
         this.settingsPage?.setState({ brightness: parsed.brightness });
         this.settingsDrawer?.setState({ brightness: parsed.brightness });
@@ -1988,6 +2147,7 @@ export class App {
       try {
         const parsed = JSON.parse(d.data) as { enable?: boolean };
         if (parsed.enable !== undefined) {
+          this.hudSeen.avoid = true;
           this.settingsState.radarOn = parsed.enable;
           this.settingsPage?.setState({ radarOn: parsed.enable });
           this.settingsDrawer?.setState({ radarOn: parsed.enable });
@@ -2412,6 +2572,7 @@ export class App {
       return;
     }
     if (!state) return;
+    this.audioPlaying = !!state?.is_playing;
     this.trickOrTreat?.playbackState(state);
     this.settingsPage?.setAudioPlayState(state);
     this.settingsDrawer?.setAudioPlayState(state);
@@ -2659,12 +2820,13 @@ export class App {
     try {
       const wav = await recorder.stop();
       recorder.destroy();
-      if (!wav) return; // too short / cancelled
+      if (!wav) throw new Error('That was too short to save. Hold the recording a little longer.');
       // Auto-name with the local time; user can rename via the kebab menu.
       const d = new Date();
       const pad = (n: number) => n.toString().padStart(2, '0');
       const name = `Rec ${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      await this.uploadWavToLibrary(wav, name, onProgress);
+      // `check` makes a disconnect, a refusal or a timeout throw, so a recording that did not save is reported, not silently dropped.
+      await this.uploadWavToLibrary(wav, name, onProgress, () => { if (!this.dataHandler) throw new Error('Go2 is disconnected.'); });
     } catch (err) {
       log.ui.error('Audio record save failed:', err);
       recorder.destroy();
@@ -2944,6 +3106,7 @@ export class App {
   }
 
   private sendRadarToggle(enabled: boolean): void {
+    this.hudSeen.avoid = true;
     this.settingsState.radarOn = enabled;
     this.publishRequestLogged(
       RTC_TOPIC.OBSTACLES_AVOID, 1001,
@@ -2963,6 +3126,7 @@ export class App {
   }
 
   private sendLamp(level: number): void {
+    this.hudSeen.lamp = true;
     this.settingsState.brightness = level;
     this.publishRequestLogged(
       RTC_TOPIC.VUI, 1005,
@@ -2976,6 +3140,7 @@ export class App {
    *  is the blink period in milliseconds (the SDK example uses 500). Colours:
    *  white/red/yellow/blue/green/cyan/purple. */
   private sendLed(color: string, blink: boolean): void {
+    this.lastLed = { color, blink };
     const param: Record<string, unknown> = { color, time: 999 };
     if (blink) param.flash_cycle = 500;
     this.publishRequestLogged(
@@ -2987,6 +3152,7 @@ export class App {
 
   /** Turn the RGB status LED off (vui api_id 1008). */
   private sendLedOff(): void {
+    this.lastLed = 'off';
     this.publishRequestLogged(
       RTC_TOPIC.VUI, 1008, '{}',
       { label: 'vui/led-quit' },
@@ -2994,6 +3160,7 @@ export class App {
   }
 
   private sendVolume(level: number): void {
+    this.hudSeen.volume = true;
     this.settingsState.volume = level;
     if (isG1Family(cloudApi.connectFamily)) {
       // G1 speaker volume is on the voice service, scale 0-100; map our 0-10

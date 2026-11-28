@@ -73,25 +73,50 @@ export class SimMapper {
   }
 
   private draw(m: MapData): void {
-    const [h, w] = m.shape; const scale = this.width / w;
-    this.canvas.width = w; this.canvas.height = h; this.canvas.style.aspectRatio = `${w} / ${h}`;
+    // High resolution: the occupancy grid is painted once at its own resolution, then scaled up smoothly onto a
+    // canvas sized for this screen's pixel density, so walls stay crisp and free space has soft edges.
+    const [h, w] = m.shape; const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const cw = Math.round(this.width * dpr), ch = Math.round(cw * h / w), k = cw / w;   // k: canvas px per grid cell
+    if (this.canvas.width !== cw || this.canvas.height !== ch) { this.canvas.width = cw; this.canvas.height = ch; }
+    this.canvas.style.aspectRatio = `${w} / ${h}`;
     const g = this.canvas.getContext('2d')!;
-    const ink = css('--pocket-ink', '#152f38'), soft = css('--pocket-soft', '#e9eeeb'), bg = css('--pocket-bg', '#f5f6f2'), accent = css('--pocket-accent', '#1d4d53');
+    const ink = css('--pocket-ink', '#152f38'), soft = css('--pocket-soft', '#e9eeeb'), bg = css('--pocket-bg', '#f5f6f2'), accent = css('--pocket-accent', '#1d4d53'), line = css('--pocket-line', '#c9d3cf');
     const raw = Uint8Array.from(atob(m.cells), c => c.charCodeAt(0));
-    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const grid = document.createElement('canvas'); grid.width = w; grid.height = h;
+    const gg = grid.getContext('2d')!, img = gg.createImageData(w, h);
+    const rgb = (hex: string): number[] => { const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const free = rgb(soft), wall = rgb(ink), none = rgb(bg);
     for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
-      const v = raw[r * w + c]; if (v === 0) continue;
-      g.fillStyle = v === 2 ? ink : soft; g.fillRect(c, h - 1 - r, 1, 1);          // row 0 is the bottom of the room
+      const v = raw[r * w + c], o = ((h - 1 - r) * w + c) * 4;          // row 0 is the bottom of the room
+      const col = v === 2 ? wall : v === 1 ? free : none;
+      img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = 255;
     }
-    const px = (x: number): number => (x - m.origin[0]) / m.resolution, py = (y: number): number => h - (y - m.origin[1]) / m.resolution;
-    g.strokeStyle = accent; g.lineWidth = Math.max(1, 1.2 / scale); g.beginPath();
-    m.trail.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y)))); g.stroke();
-    if (m.goal) { g.fillStyle = '#e8a33d'; g.beginPath(); g.arc(px(m.goal[0]), py(m.goal[1]), 2.2 / scale * 1.4, 0, 7); g.fill(); }
-    // the dog: a triangle pointing the way it faces
-    const dx = px(m.pose[0]), dy = py(m.pose[1]), a = -m.pose[2], s = 5 / scale * 1.3;
-    g.fillStyle = accent; g.beginPath();
-    g.moveTo(dx + Math.cos(a) * s * 1.4, dy + Math.sin(a) * s * 1.4);
-    g.lineTo(dx + Math.cos(a + 2.5) * s, dy + Math.sin(a + 2.5) * s); g.lineTo(dx + Math.cos(a - 2.5) * s, dy + Math.sin(a - 2.5) * s); g.fill();
+    gg.putImageData(img, 0, 0);
+    g.fillStyle = bg; g.fillRect(0, 0, cw, ch);
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(grid, 0, 0, cw, ch);
+    const cellsPerM = 1 / m.resolution;
+    // metre grid, so distances can be read off the map
+    g.strokeStyle = line; g.globalAlpha = 0.5; g.lineWidth = Math.max(1, dpr * 0.6); g.beginPath();
+    for (let x = Math.ceil(m.origin[0]); (x - m.origin[0]) * cellsPerM < w; x++) { const X = (x - m.origin[0]) * cellsPerM * k; g.moveTo(X, 0); g.lineTo(X, ch); }
+    for (let y = Math.ceil(m.origin[1]); (y - m.origin[1]) * cellsPerM < h; y++) { const Y = ch - (y - m.origin[1]) * cellsPerM * k; g.moveTo(0, Y); g.lineTo(cw, Y); }
+    g.stroke(); g.globalAlpha = 1;
+    const px = (x: number): number => (x - m.origin[0]) * cellsPerM * k, py = (y: number): number => ch - (y - m.origin[1]) * cellsPerM * k;
+    // the path walked, fading from old to new
+    const n = m.trail.length;
+    g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = accent; g.lineWidth = Math.max(1.5, dpr * 1.6);
+    for (let i = 1; i < n; i += 1) { g.globalAlpha = 0.25 + 0.75 * (i / n); g.beginPath(); g.moveTo(px(m.trail[i - 1][0]), py(m.trail[i - 1][1])); g.lineTo(px(m.trail[i][0]), py(m.trail[i][1])); g.stroke(); }
+    g.globalAlpha = 1;
+    if (m.goal) { g.fillStyle = '#e8a33d'; g.beginPath(); g.arc(px(m.goal[0]), py(m.goal[1]), 3.2 * dpr, 0, 7); g.fill(); }
+    // the dog: a triangle pointing the way it faces, with a soft halo
+    const dx = px(m.pose[0]), dy = py(m.pose[1]), a = -m.pose[2], s = 6 * dpr;
+    g.fillStyle = accent; g.globalAlpha = 0.18; g.beginPath(); g.arc(dx, dy, s * 1.9, 0, 7); g.fill(); g.globalAlpha = 1;
+    g.beginPath(); g.moveTo(dx + Math.cos(a) * s * 1.5, dy + Math.sin(a) * s * 1.5);
+    g.lineTo(dx + Math.cos(a + 2.5) * s, dy + Math.sin(a + 2.5) * s); g.lineTo(dx + Math.cos(a - 2.5) * s, dy + Math.sin(a - 2.5) * s); g.closePath(); g.fill();
+    // scale bar (1 m) and north arrow (+x is "forward" at start)
+    const bar = cellsPerM * k, bx = 10 * dpr, by = ch - 10 * dpr;
+    g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 2 * dpr; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + bar, by); g.moveTo(bx, by - 3 * dpr); g.lineTo(bx, by + 3 * dpr); g.moveTo(bx + bar, by - 3 * dpr); g.lineTo(bx + bar, by + 3 * dpr); g.stroke();
+    g.font = `${600} ${10 * dpr}px system-ui, sans-serif`; g.textBaseline = 'bottom'; g.fillText('1 m', bx + bar + 5 * dpr, by + 4 * dpr);
+    g.textAlign = 'right'; g.fillText(`${Math.round(m.resolution * 100)} cm cells`, cw - 8 * dpr, ch - 6 * dpr); g.textAlign = 'left';
   }
 
   destroy(): void {
