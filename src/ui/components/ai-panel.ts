@@ -19,6 +19,7 @@ import type { RobotPort } from '../../ai/robot-port';
 import { ROUTINES, planForRoutine } from '../../ai/routines';
 import { Sequencer, realEnv, type StepStatus } from '../../ai/sequencer';
 import type { SimPort } from '../../ai/sim-adapter';
+import { native } from '../../mobile/platform';
 import { simSession, DEFAULT_SIM_URL, type ControlTarget } from '../../ai/sim-session';
 import { VoiceController, type VoiceState } from '../../ai/voice';
 import { SimView, type SimHost, type HostEvent } from './sim-view';
@@ -345,6 +346,7 @@ export class AiPanel {
 
   private setTarget(t: Target): void {
     if (this.seq?.running) { this.log('sys', 'Stop the current plan before switching.'); return; }
+    if (t === 'sim' && !simSession.active) { void import('./sim-setup').then(m => m.startSim()); return; }
     simSession.set(t);
     this.tracker.reset(); this.clearPlan(); this.refreshTargetButtons(); this.refreshStatus();
     if (t === 'sim' && this.simFrameBox.style.display !== 'none') this.toggleSimView(true);
@@ -352,6 +354,7 @@ export class AiPanel {
   }
 
   private toggleSimView(force?: boolean): void {
+    if (native) { this.log('sys', 'The simulator camera picture needs a browser. Use the 3D view, or Drive with Sim on.'); return; }
     const show = force ?? this.simFrameBox.style.display === 'none';
     this.simFrameBox.innerHTML = '';
     this.simFrameBox.style.display = show ? 'block' : 'none';

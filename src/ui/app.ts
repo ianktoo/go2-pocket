@@ -4,6 +4,7 @@ import type { PocketDeps } from '../ai/pocket-adapter';
 import { simSession } from '../ai/sim-session';
 import { SimStage } from './components/sim-stage';
 import { SimMapper } from './components/sim-minimap';
+import { showSimSetup, startSim, waitForSim } from './components/sim-setup';
 import { prepareRobotNetwork, releaseRobotNetwork, wifiSettings } from '../mobile/native-device';
 import type { ConnectionMode, ConnectionCallbacks, ConnectionConfig, ConnectionState, DataChannelMessage } from '../types';
 import { ConnectionPanel } from './connection-panel';
@@ -48,7 +49,7 @@ import type { WebRTCConnection } from '../connection/webrtc';
 import type { Scene3D } from './scene/scene';
 
 
-type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
+type Screen = 'landing' | 'connection' | 'hub' | 'control' | 'ai' | 'ai-ask' | 'sim-map' | 'status' | 'services' | 'settings' | 'app-settings' | 'mapping' | 'account' | 'bt' | 'errors' | 'teaching' | 'tools';
 
 /** Translate raw connector errors into user-facing messages. The G1
  *  RockChip accepts a single WebRTC client at a time — 429 on con_ing
@@ -93,6 +94,7 @@ export class App {
     const screen = this.currentScreen;
     if (screen === 'connection') return this.connectionTab;
     if (screen === 'landing' || screen === 'hub') return 'home';
+    if (screen === 'sim-map') return 'mapping';
     return screen === 'control' || screen === 'mapping' ? screen : 'tools';
   }
   private mobileJoysticks: Joystick[] = [];
@@ -131,7 +133,7 @@ export class App {
     const bar = document.createElement('div'); bar.className = 'pocket-sim-bar';
     const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'sim-toggle'; toggle.textContent = 'Sim';
     toggle.setAttribute('aria-label', 'Drive the simulator instead of the robot');
-    toggle.addEventListener('click', () => simSession.set(simSession.active ? 'real' : 'sim'));
+    toggle.addEventListener('click', () => { if (simSession.active) simSession.set('real'); else void startSim(); });
     const extra = document.createElement('div'); extra.className = 'sim-extra';
     const lidar = document.createElement('button'); lidar.type = 'button'; lidar.textContent = 'Lidar';
     lidar.addEventListener('click', () => { lidar.classList.toggle('on', !!this.simStage?.setLidar(!this.simStage.lidarOn)); });
@@ -146,7 +148,15 @@ export class App {
       this.simMapper = m; this.controlUi?.appendChild(m.el); mapBtn.classList.add('on');
       void m.start(this.simStage?.bounds ?? [-3.5, -3, 5.5, 3.5]).then(ok => { if (!ok) mapBtn.classList.remove('on'); });
     });
-    extra.append(lidar, view, mapBtn, reset); bar.append(toggle, extra);
+    const sceneBtn = document.createElement('button'); sceneBtn.type = 'button'; sceneBtn.textContent = 'Scene'; sceneBtn.className = 'sim-scene-btn';
+    sceneBtn.addEventListener('click', () => {
+      void import('./components/sim-world-picker').then(m => m.pickWorld(simSession.port())).then(name => {
+        if (!name) return;
+        if (this.simMapper) { this.simMapper.destroy(); this.simMapper = null; mapBtn.classList.remove('on'); }
+        void this.simStage?.reloadWorld();
+      });
+    });
+    extra.append(lidar, view, mapBtn, sceneBtn, reset); bar.append(toggle, extra);
     const info = document.createElement('div'); info.className = 'pocket-sim-info'; info.id = 'pocket-sim-info';
     this.controlUi.append(bar, info); this.simBar = bar;
     if (!this.simHooked) { this.simHooked = true; simSession.onChange(() => this.applySimMode()); }
@@ -160,6 +170,8 @@ export class App {
       const host = document.createElement('div'); host.className = 'drive-sim-stage'; host.id = 'drive-sim-stage';
       this.root.insertBefore(host, this.controlUi);
       this.simStage = new SimStage(host, { port: simSession.port(), onInfo: t => { const i = document.getElementById('pocket-sim-info'); if (i) i.textContent = t; } });
+      // Saved choice was Simulator but nothing answers: explain how to start it.
+      void waitForSim(3000).then(ok => { if (!ok && simSession.active && this.currentScreen === 'control') void showSimSetup(); });
     } else if (!on && this.simStage) {
       simSession.port().drive(0, 0); this.destroySimStage();
     }
@@ -175,6 +187,17 @@ export class App {
   }
 
   /** The AI companion page: a module of the app, loaded on first use. */
+  /** Maps with the Simulator selected: the dog maps the simulated room by itself. */
+  private simMapPage: { destroy(): void } | null = null;
+  private showSimMapScreen(): void {
+    this.currentScreen = 'sim-map';
+    this.root.innerHTML = ''; this.root.className = 'app-root tools-screen';
+    this.btStatusIcon?.setVisible(true); this.themeToggle?.setVisible(true);
+    void import('./components/sim-map-page').then(({ renderSimMapPage }) => {
+      if (this.currentScreen === 'sim-map') this.simMapPage = renderSimMapPage(this.root, t => this.mobileNavigate(t));
+    }).catch(error => console.error('Simulator map failed to load', error));
+  }
+
   /** AI companion settings (the approved design): switches and provider, no emulator. */
   private showAiSettingsScreen(): void {
     this.currentScreen = 'ai';
@@ -255,16 +278,17 @@ export class App {
     if (target === 'disconnect') { this.disconnect(); return; }
     const screen = this.currentScreen;
     if (screen === 'ai-ask' && target !== 'ai-ask') this.ai?.unmount();
+    if (screen === 'sim-map') { this.simMapPage?.destroy(); this.simMapPage = null; }
     if (!['landing','hub','connection'].includes(screen)) this.goToHub();
     if (screen === 'connection') { this.connectionPanel?.destroy(); this.connectionPanel = null; }
     this.connectionTab = target === 'control' || target === 'mapping' ? target
       : target === 'home' || target === 'connection' ? 'home' : 'tools';
-    if (!this.webrtc && !preview && !(simSession.active && target === 'control') && !['home','tools','bt','account','app-settings','connection','ai','ai-ask'].includes(target)) { this.showConnectionScreen(); return; }
+    if (!this.webrtc && !preview && !(simSession.active && (target === 'control' || target === 'mapping')) && !['home','tools','bt','account','app-settings','connection','ai','ai-ask'].includes(target)) { this.showConnectionScreen(); return; }
     switch (target) {
       case 'home': this.webrtc ? this.showHubScreen() : this.showLandingScreen(); break;
       case 'connection': this.showConnectionScreen(); break;
       case 'control': this.showControlUi(); break;
-      case 'mapping': this.showMappingScreen(); break;
+      case 'mapping': if (simSession.active) this.showSimMapScreen(); else this.showMappingScreen(); break;
       case 'status': this.showStatusScreen(); break;
       case 'errors': this.showErrorsScreen(); break;
       case 'services': this.showServicesScreen(); break;

@@ -6,6 +6,11 @@ import { robotNetwork as Discovery } from './native-device';
 export const native = Capacitor.isNativePlatform();
 export const preview = new URLSearchParams(location.search).get('preview') === '1';
 
+/** Native HTTP returns binary bodies as base64, but a plain-text reply (for example an error message) as itself. */
+function bytesFromNative(data: string): Uint8Array<ArrayBuffer> {
+  try { return Uint8Array.from(atob(data), c => c.charCodeAt(0)); } catch { return new TextEncoder().encode(data); }
+}
+
 export async function installPlatform(): Promise<void> {
   document.body.dataset.platform = Capacitor.getPlatform();
   const browserFetch = window.fetch.bind(window);
@@ -45,7 +50,7 @@ export async function installPlatform(): Promise<void> {
       const bytes = (headers.get('content-type') || '').toLowerCase().includes('application/json')
         || typeof response.data !== 'string'
         ? new TextEncoder().encode(JSON.stringify(response.data))
-        : Uint8Array.from(atob(response.data), c => c.charCodeAt(0));
+        : bytesFromNative(response.data);
       // URLSession decompresses before returning the bytes to JavaScript.
       headers.delete('content-encoding'); headers.delete('content-length');
       return new Response(req.method === 'HEAD' || [204, 205, 304].includes(response.status) ? null : bytes,

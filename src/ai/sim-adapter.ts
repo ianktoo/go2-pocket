@@ -37,6 +37,15 @@ export interface MapData {
   state: string; message: string; elapsed: number; explored: number;
 }
 
+/** The room's extent (x0, y0, x1, y1) from its solid scenery, kept just inside the outer walls; null if there is none. */
+export function worldBounds(w: WorldData): number[] | null {
+  const solid = w.items.filter(i => i.solid);
+  if (!solid.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of solid) { x0 = Math.min(x0, i.pos[0] - i.size[0]); x1 = Math.max(x1, i.pos[0] + i.size[0]); y0 = Math.min(y0, i.pos[1] - i.size[1]); y1 = Math.max(y1, i.pos[1] + i.size[1]); }
+  return [Math.min(x0, -0.8) + 0.1, y0 + 0.1, x1 - 0.1, y1 - 0.1];   // always includes the start position
+}
+
 export interface SimPort extends RobotPort {
   /** Ask the simulator's planner to explore `area` (x0,y0,x1,y1 metres) by itself; true if it started. */
   automapStart(area?: number[], seconds?: number): Promise<boolean>;
@@ -44,6 +53,8 @@ export interface SimPort extends RobotPort {
   automapMap(): Promise<MapData | null>;
   /** The scenery the simulator is using, or null if it cannot say. */
   world(): Promise<WorldData | null>;
+  /** Switch the simulator to another world (the dog starts again at the origin). True if it loaded. */
+  loadWorld(name: string): Promise<boolean>;
   /** One LiDAR sweep, or null if unavailable. */
   lidar(rays?: number, range?: number): Promise<LidarScan | null>;
   /** Begin polling /pose. */
@@ -56,6 +67,8 @@ export interface SimPort extends RobotPort {
 export interface SimOptions {
   baseUrl: string;
   fetchImpl?: FetchLike;
+  /** Sent with every request (the phone app uses this to say which host the simulator is on). */
+  headers?: Record<string, string>;
   pollMs?: number;
   /** Called for commands the simulator cannot perform (tricks). */
   onUnsupported?: (what: string) => void;
@@ -66,7 +79,9 @@ export interface SimOptions {
 
 export function createSimPort(opts: SimOptions): SimPort {
   const base = opts.baseUrl.replace(/\/+$/, '');
-  const doFetch: FetchLike = opts.fetchImpl ?? ((i, init) => fetch(i, init));
+  const raw: FetchLike = opts.fetchImpl ?? ((i, init) => fetch(i, init));
+  const extra = opts.headers ?? {};
+  const doFetch: FetchLike = Object.keys(extra).length ? (i, init) => raw(i, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), ...extra } }) : raw;
   const maxForward = opts.maxForward ?? 1.0;
   const maxTurn = opts.maxTurn ?? 1.5;
   let x: number | undefined;
@@ -107,6 +122,9 @@ export function createSimPort(opts: SimOptions): SimPort {
     automapStop() { void doFetch(`${base}/automap/stop`).catch(() => { /* the poll shows the result */ }); },
     async automapMap() {
       try { const r = await doFetch(`${base}/map`); return r.ok ? ((await r.json()) as MapData) : null; } catch { return null; }
+    },
+    async loadWorld(name) {
+      try { const r = await doFetch(`${base}/world/load?name=${encodeURIComponent(name)}`); if (r.ok) posture = 'standing'; return r.ok; } catch { return false; }
     },
     async world() {
       try { const r = await doFetch(`${base}/world`); return r.ok ? ((await r.json()) as WorldData) : null; } catch { return null; }

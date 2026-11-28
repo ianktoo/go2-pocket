@@ -118,8 +118,10 @@ export class SimView {
     for (const n of this.worldNames) {
       const c = document.createElement('span'); c.className = 'go2sim-chip' + (this.worldName.toLowerCase().includes(n) ? ' cur' : ''); c.textContent = n; box.appendChild(c);
     }
-    const hint = document.createElement('div'); hint.style.cssText = 'font-size:12px;color:var(--pocket-muted);margin-top:4px';
-    hint.textContent = 'Change world by restarting the simulator: python -m go2.service --world <name>'; box.appendChild(hint);
+    const change = this.btn('Change scene', () => {
+      void import('./sim-world-picker').then(m => m.pickWorld(this.o.port)).then(name => { if (name) { this.stage.clearTrail(); void this.stage.reloadWorld(); } });
+    });
+    change.style.marginTop = '8px'; box.appendChild(change);
   }
 
   private btn(text: string, on: () => void, cls = ''): HTMLButtonElement {

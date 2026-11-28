@@ -177,3 +177,20 @@ Nothing is committed.
   `http://localhost:5186` in Chrome on the phone, where the mic works. `npm run phone -- --stop` removes it. For
   LAN access instead: `npm run dev:lan` plus `scripts/lan-access.ps1 enable` (Windows, Administrator) or
   `scripts/lan-access.sh enable` (Linux/macOS); `disable` removes the rule. Plain http on a LAN address blocks the mic.
+
+## Update: the installed phone app, setup guide, Scene button, Maps
+- **Installed app + simulator (no CORS or firewall work):** the app's own native HTTP bridge talks to the simulator
+  (`/sim/...` in `src/mobile/routes.ts`). With `npm run phone` running, the app reaches the simulator at
+  `127.0.0.1:8399` on the phone (`adb reverse`). It only talks to this phone or a private network address on a port
+  above 1023, never the public internet. To use a simulator on another computer instead, type its address
+  (for example `http://192.168.1.20:8399`) in AI settings > Simulator address. Voice and the simulator's camera picture
+  are not available in the installed app; the 3D view, Drive, auto-map and Scene all are.
+- **Start-the-simulator guide:** choosing the Simulator (Drive's Sim button, the settings switch, Home's "Drive the
+  simulator", or opening the app with Simulator saved) shows a sheet when nothing answers: the commands to run on the
+  computer (Windows or Mac/Linux, with Copy buttons), then **OK, I started it**. The app checks the connection and says
+  plainly whether it worked, or lists what to check.
+- **Change scene:** a **Scene** button on Drive (with Sim on), on the simulator Maps page, and in the workspace lists
+  Classic arena, Check-in lobby, Theatre stage, Obstacle course and CATS junkyard. The simulator swaps the world while
+  running (`/world/load?name=...`; the dog starts again at the origin).
+- **Maps screen with the Simulator selected** shows a large map the dog builds by itself (Start / Stop), the world name,
+  and Change scene. "Use the robot's own maps" switches back to the robot's Maps.

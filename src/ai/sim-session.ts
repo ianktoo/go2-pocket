@@ -4,7 +4,9 @@
  * the choice anywhere flips it everywhere. Remembered between launches.
  */
 
+import { native } from '../mobile/platform';
 import { createSimPort, type SimPort } from './sim-adapter';
+import { resolveSim } from './sim-transport';
 
 export type ControlTarget = 'real' | 'sim';
 
@@ -39,7 +41,8 @@ class SimSession {
   /** The simulator connection (created on first use). */
   port(): SimPort {
     if (!this.p) {
-      this.p = createSimPort({ baseUrl: this.url, onUnsupported: w => this.unsupported?.(w) });
+      const t = resolveSim(this.url, native);     // the installed phone app reaches the simulator through its native HTTP bridge
+      this.p = createSimPort({ baseUrl: t.baseUrl, headers: t.headers, pollMs: native ? 80 : 40, onUnsupported: w => this.unsupported?.(w) });
       this.p.start();
     }
     return this.p;

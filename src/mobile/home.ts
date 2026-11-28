@@ -50,7 +50,7 @@ export function renderHome(parent: HTMLElement, navigate: MobileNavigate, connec
       ${!connected && !preview ? '<button class="pocket-preview-link" data-preview>Take a look around first →</button>' : ''}
     </section></div>`;
   home.querySelectorAll<HTMLElement>('[data-go]').forEach(el => el.addEventListener('click', () => navigate(el.dataset.go!)));
-  home.querySelector('[data-sim]')?.addEventListener('click', () => { simSession.set('sim'); navigate('control'); });
+  home.querySelector('[data-sim]')?.addEventListener('click', () => { void import('../ui/components/sim-setup').then(m => m.startSim()).then(ok => { if (ok) navigate('control'); }); });
   home.querySelector('[data-preview]')?.addEventListener('click', () => { location.search = '?preview=1'; });
   parent.appendChild(home);
 }

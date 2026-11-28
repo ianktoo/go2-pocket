@@ -85,7 +85,7 @@ export function renderAiSettings(parent: HTMLElement, navigate: (screen: string)
   const page = document.createElement('main'); page.className = 'pocket-tools aiset';
   const rows: Record<'control' | 'voice' | 'gfx', SwitchRow[]> = {
     control: [
-      { id: 'sim', label: 'Use the simulator', sub: 'Drive a virtual Go2 on your laptop instead of the robot.', get: () => simSession.active, set: on => simSession.set(on ? 'sim' : 'real') },
+      { id: 'sim', label: 'Use the simulator', sub: 'Drive a virtual Go2 on your laptop instead of the robot.', get: () => simSession.active, set: on => { if (!on) { simSession.set('real'); return; } void import('./sim-setup').then(m => m.startSim()).then(() => refresh()); } },
       { id: 'desk', label: 'Desk mode', sub: 'Stays in place. No walking, turning or dancing.', get: () => prefOn(AI_PREFS.desk, true), set: on => setPref(AI_PREFS.desk, on) },
       { id: 'ask', label: 'Ask before moving', sub: 'Preview each plan and tap Run.', get: () => !loadAiSettings().autoRun, set: on => { const s = loadAiSettings(); s.autoRun = !on; saveAiSettings(s); window.dispatchEvent(new Event('go2-ai-prefs')); } },
     ],

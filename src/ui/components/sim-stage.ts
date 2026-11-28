@@ -11,7 +11,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { SimWorld, LidarLayer } from '../scene/sim-world';
 import { gfx, type Gfx } from '../gfx-settings';
 import { legJoints } from '../scene/gait';
-import type { SimPort } from '../../ai/sim-adapter';
+import { worldBounds, type SimPort } from '../../ai/sim-adapter';
 
 export type CamMode = 'chase' | 'top' | 'free';
 
@@ -64,6 +64,8 @@ export class SimStage {
   private rend: { x: number; y: number; yaw: number } | null = null;
   /** The room's extent from the world description (x0, y0, x1, y1), once loaded. */
   bounds: number[] | null = null;
+  /** Name of the world being shown (empty until it has loaded). */
+  worldName = '';
 
   /** The simulator is polled a few times a second; the picture runs at 60. Glide toward each new pose
    *  instead of snapping to it, or the dog looks like it is being shoved along in steps. */
@@ -114,6 +116,11 @@ export class SimStage {
 
   setCam(m: CamMode): void { this.mode = m; this.o.onCamMode?.(m); }
   cycleCam(): CamMode { this.setCam(this.mode === 'chase' ? 'top' : this.mode === 'top' ? 'free' : 'chase'); return this.mode; }
+  /** The simulator changed worlds: throw away the old scenery and draw the new one. */
+  async reloadWorld(): Promise<void> {
+    this.world?.dispose(); this.world = null; this.clearTrail(); this.marker.visible = false;
+    await this.loadWorld();
+  }
   clearTrail(): void { this.trailPts = []; this.prev = null; this.trail.geometry.setDrawRange(0, 0); }
   clearMarker(): void { this.marker.visible = false; }
 
@@ -138,19 +145,15 @@ export class SimStage {
       this.o.onWorld?.('unavailable', []); return;
     }
     this.world = new SimWorld(data); this.scene.add(this.world.group);
-    const solid = data.items.filter(i => i.solid);
-    if (solid.length) {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const i of solid) { x0 = Math.min(x0, i.pos[0] - i.size[0]); x1 = Math.max(x1, i.pos[0] + i.size[0]); y0 = Math.min(y0, i.pos[1] - i.size[1]); y1 = Math.max(y1, i.pos[1] + i.size[1]); }
-      this.bounds = [Math.min(x0, -0.8) + 0.1, y0 + 0.1, x1 - 0.1, y1 - 0.1];   // inside the outer walls, always including the start
-    }
+    this.bounds = worldBounds(data);
     const sky = new THREE.Color(...(data.sky.rgb1 as [number, number, number]));
     const floor = new THREE.Color(...(data.floor.rgb1 as [number, number, number]));
     this.scene.background = sky.clone().lerp(new THREE.Color(0x10141a), 0.35);
     this.fogObj = new THREE.Fog(this.scene.background as THREE.Color, 14, 42); this.scene.fog = this.g.fog ? this.fogObj : null;
     this.world.setGloss(this.g.reflections);
     this.hemi.color.copy(sky.clone().lerp(new THREE.Color(0xffffff), 0.5)); this.hemi.groundColor.copy(floor);
-    this.o.onWorld?.(data.name.replace(/^go2\s*/i, ''), data.worlds);
+    this.worldName = data.name.replace(/^go2\s*/i, '');
+    this.o.onWorld?.(this.worldName, data.worlds);
   }
 
   private tap(e: PointerEvent): void {

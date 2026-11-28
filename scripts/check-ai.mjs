@@ -35,6 +35,8 @@ const {outputFiles} = await build({
       export * from './src/ai/ai-settings.ts';
       export * from './src/ai/voice.ts';
       export * from './src/ui/scene/gait.ts';
+      export * from './src/mobile/routes.ts';
+      export * from './src/ai/sim-transport.ts';
       export * from './src/ai/llm/index.ts';
       export {redact} from './src/ui/redact.ts';
       export {SPORT_CMD} from './src/protocol/topics.ts';
@@ -60,6 +62,7 @@ const {
   redact, SPORT_CMD,
   matchWake, isStopPhrase, VoiceController,
   footForward, footInverse, footTarget, legJoints, FOOT_X0, FOOT_Z0, DUTY, LEG_Y,
+  nativeRoute, isSimHost, resolveSim, worldBounds,
 } = m;
 
 let passed = 0;
@@ -794,6 +797,47 @@ await t('gait: backing up reverses the direction, and turning on the spot steps 
   const left = footTarget(1, 0.52, 0, 1.0, 2.5, 0.05), right = footTarget(0, 0.02, 0, 1.0, 2.5, 0.05);   // same point in each leg's own step
   assert.ok(left.x < FOOT_X0 && right.x > FOOT_X0, 'opposite sides step opposite ways');
   assert.equal(LEG_Y.length, 4); assert.ok(DUTY > 0.5 && DUTY < 0.8);
+});
+
+// ───────────────────────── phone app -> simulator ─────────────────────────
+await t('native route: /sim goes to the simulator, defaults to 127.0.0.1:8399, keeps the query, drops the helper header', () => {
+  const r = nativeRoute('/sim/pose?x=1', new Headers({accept: 'application/json'}));
+  assert.equal(r.url, 'http://127.0.0.1:8399/pose?x=1'); assert.equal(r.headers['x-sim-host'], undefined); assert.equal(r.headers.accept, 'application/json');
+  assert.equal(nativeRoute('/sim/world/load?name=stage', new Headers({'x-sim-host': '192.168.1.20:8400'})).url, 'http://192.168.1.20:8400/world/load?name=stage');
+  assert.equal(nativeRoute('/somethingelse', new Headers()), null, 'other paths are not routed');
+});
+await t('native route: only this phone or the local network, ports above 1023', () => {
+  for (const h of ['localhost:8399', '127.0.0.1:8399', '10.0.0.5:8399', '192.168.1.9:8399', '172.16.0.1:9000', '172.31.255.254:9000']) assert.ok(isSimHost(h), h);
+  for (const h of ['8.8.8.8:8399', 'evil.com:8399', 'localhost:80', 'localhost:99999', '192.168.1.300:8399', '172.32.0.1:9000', '172.15.0.1:9000', 'localhost', '10.0.0.5', '10.0.0.5:8399/x', '']) {
+    assert.equal(isSimHost(h), false, h);
+    if (h) assert.throws(() => nativeRoute('/sim/pose', new Headers({'x-sim-host': h})), /simulator must be on this phone/, h);
+  }
+});
+await t('resolveSim: browser keeps the address, the phone app goes through /sim with a host header', () => {
+  assert.deepEqual(resolveSim('/sim', false), {baseUrl: '/sim', headers: {}});
+  assert.deepEqual(resolveSim('http://10.0.0.5:8399', false), {baseUrl: 'http://10.0.0.5:8399', headers: {}});
+  assert.deepEqual(resolveSim('/sim', true), {baseUrl: '/sim', headers: {'x-sim-host': '127.0.0.1:8399'}});
+  assert.deepEqual(resolveSim('http://192.168.1.5:8400/', true), {baseUrl: '/sim', headers: {'x-sim-host': '192.168.1.5:8400'}});
+  assert.deepEqual(resolveSim('not a url', true).headers, {'x-sim-host': '127.0.0.1:8399'});
+});
+await t('sim adapter: extra headers go on every request; loadWorld asks the service and refuses nothing silently', async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => { seen.push([String(url), init?.headers]); return String(url).includes('/world/load?name=bad') ? new Response('no', {status: 400}) : new Response(JSON.stringify({x: 1, y: 2, yaw: 0.5}), {status: 200}); };
+  const port = createSimPort({baseUrl: '/sim', fetchImpl, headers: {'x-sim-host': 'localhost:8399'}, pollMs: 1000});
+  assert.equal(await port.loadWorld('lobby'), true); assert.equal(await port.loadWorld('bad'), false);
+  assert.equal(seen[0][0], '/sim/world/load?name=lobby'); assert.equal(seen[0][1]['x-sim-host'], 'localhost:8399');
+  port.drive(0.3, 0); await new Promise(r => setTimeout(r, 30));
+  assert.ok(seen.some(([u, h]) => u.startsWith('/sim/cmd?') && h['x-sim-host'] === 'localhost:8399'));
+  const dead = createSimPort({baseUrl: '/sim', fetchImpl: async () => { throw new Error('down'); }});
+  assert.equal(await dead.loadWorld('lobby'), false, 'a dead simulator reports failure');
+  port.dispose();
+});
+await t('worldBounds: just inside the outer walls, always including the start; none without solids', () => {
+  const box = (x, y, sx, sy) => ({name: 'obs', shape: 'box', solid: true, pos: [x, y, 0.5], size: [sx, sy, 0.5], euler: [0, 0, 0], rgba: [1, 1, 1, 1]});
+  const w = {name: 'go2 t', floor: {rgb1: [0, 0, 0], rgb2: [0, 0, 0]}, sky: {rgb1: [0, 0, 0], rgb2: [0, 0, 0]}, worlds: [],
+    items: [box(5.5, 0, 0.1, 3.6), box(2, 3.5, 3.6, 0.1), box(2, -3.5, 3.6, 0.1), box(-1.6, 0, 0.1, 3.6)]};
+  const b = worldBounds(w); assert.ok(b[0] < 0 && b[1] < 0 && b[2] > 4 && b[3] > 3 && b[0] >= -1.6 && b[2] <= 5.5 && b[3] <= 3.5, JSON.stringify(b));
+  assert.equal(worldBounds({...w, items: [{...box(0, 0, 1, 1), solid: false}]}), null);
 });
 
 // ───────────────────────── report ─────────────────────────

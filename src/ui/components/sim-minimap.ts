@@ -7,7 +7,7 @@
 
 import type { MapData, SimPort } from '../../ai/sim-adapter';
 
-const WIDTH = 176;
+const DEFAULT_WIDTH = 176;
 const css = (name: string, dflt: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || dflt;
 
 export class SimMapper {
@@ -19,16 +19,28 @@ export class SimMapper {
   private running = false;
   private dead = false;
 
-  constructor(private readonly port: SimPort, private readonly onEnded: () => void) {
+  private readonly width: number;
+
+  constructor(private readonly port: SimPort, private readonly onEnded: () => void, opts: { width?: number; inline?: boolean } = {}) {
+    this.width = opts.width ?? DEFAULT_WIDTH;
     this.el.className = 'pocket-sim-map';
-    this.el.style.cssText = `position:absolute;left:max(14px,env(safe-area-inset-left));top:74px;z-index:6;width:${WIDTH}px;background:var(--pocket-surface);border:1px solid var(--pocket-line);border-radius:16px;box-shadow:var(--pocket-shadow);padding:8px;pointer-events:none;color:var(--pocket-ink)`;
+    this.el.style.cssText = opts.inline
+      ? `position:relative;width:100%;max-width:${this.width}px;margin:0 auto;background:var(--pocket-surface);padding:0;color:var(--pocket-ink)`
+      : `position:absolute;left:max(14px,env(safe-area-inset-left));top:74px;z-index:6;width:${this.width}px;background:var(--pocket-surface);border:1px solid var(--pocket-line);border-radius:16px;box-shadow:var(--pocket-shadow);padding:8px;pointer-events:none;color:var(--pocket-ink)`;
     this.canvas.style.cssText = 'width:100%;display:block;border-radius:10px;background:var(--pocket-bg)';
-    this.label.style.cssText = 'font-size:12px;margin-top:6px;color:var(--pocket-muted);line-height:1.3';
-    this.label.textContent = 'Starting…';
+    this.label.style.cssText = `font-size:${opts.inline ? 14 : 12}px;margin-top:6px;color:var(--pocket-muted);line-height:1.3`;
+    this.label.textContent = opts.inline ? 'No map yet. Tap Start auto-map.' : 'Starting…';
     this.el.append(this.canvas, this.label);
   }
 
   get active(): boolean { return this.running; }
+
+  /** Show the simulator's most recent map, if it has one. */
+  async peek(): Promise<void> {
+    const m = await this.port.automapMap();
+    if (!m || this.dead || m.state === 'idle') return;
+    this.draw(m); this.label.textContent = `Last map: ${Math.round(m.explored * 100)}% seen`;
+  }
 
   /** Begin exploring inside `area` (x0,y0,x1,y1 metres). Returns false if the simulator refused. */
   async start(area: number[]): Promise<boolean> {
@@ -61,7 +73,7 @@ export class SimMapper {
   }
 
   private draw(m: MapData): void {
-    const [h, w] = m.shape; const scale = WIDTH / w;
+    const [h, w] = m.shape; const scale = this.width / w;
     this.canvas.width = w; this.canvas.height = h; this.canvas.style.aspectRatio = `${w} / ${h}`;
     const g = this.canvas.getContext('2d')!;
     const ink = css('--pocket-ink', '#152f38'), soft = css('--pocket-soft', '#e9eeeb'), bg = css('--pocket-bg', '#f5f6f2'), accent = css('--pocket-accent', '#1d4d53');
