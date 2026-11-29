@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5186",
+    "dev:lan": "vite --host 0.0.0.0 --port 5186",
+    "phone": "node scripts/phone-test.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4186",
     "ios:sync": "npm run build && cap sync ios",
@@ -13,7 +15,9 @@
     "android:open": "cap open android",
     "android:build": "npm run android:sync && node scripts/build-android.mjs",
     "check:protocol": "node scripts/check-protocol.mjs",
-    "check": "npm run check:protocol && node scripts/check-native-ble.mjs && GO2_TEST_PLATFORM=android node scripts/check-native-ble.mjs && node scripts/check-camera-framing.mjs && node scripts/check-bundled-audio.mjs && node scripts/check-trick-or-treat.mjs && node scripts/check-android.mjs"
+    "sim:mock": "node scripts/mock-sim.mjs",
+    "check:ai": "node scripts/check-ai.mjs",
+    "check": "npm run check:protocol && node scripts/check-native-ble.mjs && GO2_TEST_PLATFORM=android node scripts/check-native-ble.mjs && node scripts/check-camera-framing.mjs && node scripts/check-bundled-audio.mjs && node scripts/check-trick-or-treat.mjs && node scripts/check-android.mjs && node scripts/check-ai.mjs"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.3",
@@ -24,6 +28,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@capacitor-community/bluetooth-le": "^8.3.0",
     "@capacitor/android": "^8.5.3",
     "@capacitor/app": "^8.1.2",
